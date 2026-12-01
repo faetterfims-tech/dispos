@@ -22,7 +22,7 @@ const TRAINING_COOKIE = "dispos_traening";
 /** Samme navn som MASSAGE_COOKIE i lib/massage-store.ts. */
 const MASSAGE_COOKIE = "dispos_massage";
 
-const isMassagePath = (path: string) => path === "/massage" || path.startsWith("/massage/") || path === "/api/massage";
+const isMassagePath = (path: string) => path === "/massage" || path.startsWith("/massage/") || path === "/api/massage" || path.startsWith("/api/massage/");
 
 const isTrainingPath = (path: string) =>
   path === "/traening" || path.startsWith("/traening/") || path === "/api/traening" || path === "/api/traening/fotos";
