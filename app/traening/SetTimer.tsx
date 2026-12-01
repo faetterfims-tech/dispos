@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { Exercise } from "@/lib/traening/program";
-import { stepFor } from "@/lib/traening/loads";
+import { nextKg, type Dumbbells } from "@/lib/traening/loads";
 import { fmtDuration, restFor, tempoFor, tempoState, type Phase, type PhaseName } from "@/lib/traening/timing";
 import { useWakeLock } from "./device";
 
@@ -77,6 +77,7 @@ export default function SetTimer({
   initSound,
   sound,
   onSound,
+  dumbbells,
 }: {
   flow: Flow;
   exercises: Exercise[];
@@ -90,6 +91,8 @@ export default function SetTimer({
   initSound: () => void;
   sound: boolean;
   onSound: (on: boolean) => void;
+  /** Hvad håndvægtene kan stilles på (til +/- vægt). */
+  dumbbells?: Dumbbells | null;
 }) {
   // Tikker for at tegne igen; selve tiden læses direkte, så den aldrig er forældet.
   const [, setTick] = useState(0);
@@ -223,7 +226,7 @@ export default function SetTimer({
   const target = `${ex.unit === "kg" && row.kg ? `${row.kg} kg · ` : ""}${row.reps ? `${row.reps} ${ex.unit === "sek" ? "sek" : "gange"}` : "så mange du kan"}`;
 
   /* ----- Skriv antal ----- */
-  if (flow.kind === "confirm") return <Confirm key={`${ex.id}-${flow.i}`} ex={ex} row={row} i={flow.i} counted={flow.counted} onEdit={onEdit} onDone={(skipRest) => {
+  if (flow.kind === "confirm") return <Confirm key={`${ex.id}-${flow.i}`} ex={ex} row={row} i={flow.i} counted={flow.counted} dumbbells={dumbbells} onEdit={onEdit} onDone={(skipRest) => {
     const rest = restFor(ex);
     if (skipRest || rest <= 0) onFlow(null);
     else onFlow({ kind: "rest", until: Date.now() + rest * 1000, afterExId: ex.id });
@@ -322,6 +325,7 @@ function Confirm({
   row,
   i,
   counted,
+  dumbbells,
   onEdit,
   onDone,
 }: {
@@ -329,13 +333,13 @@ function Confirm({
   row: TimerRow;
   i: number;
   counted: number;
+  dumbbells?: Dumbbells | null;
   onEdit: (exId: string, i: number, patch: { kg?: string; reps?: string }) => void;
   onDone: (skipRest: boolean) => void;
 }) {
   const planned = row.reps ? toNum(row.reps) : 0;
   const [reps, setReps] = useState(ex.unit === "sek" ? counted : planned || counted || 0);
   const [kg, setKg] = useState(row.kg ? toNum(row.kg) : 0);
-  const step = stepFor(kg);
   const save = (skipRest: boolean) => {
     onEdit(ex.id, i, { reps: String(Math.max(0, reps)), ...(ex.unit === "kg" ? { kg: fmtKg(Math.max(0, kg)) } : {}) });
     onDone(skipRest);
@@ -373,14 +377,14 @@ function Confirm({
               Vægt
             </div>
             <div className="tr-stepper small">
-              <button onClick={() => setKg((k) => Math.max(0, k - step))} aria-label="Mindre vægt">
+              <button onClick={() => setKg((k) => nextKg(k, dumbbells, -1))} aria-label="Mindre vægt">
                 −
               </button>
               <span className="tr-stepper-value">
                 {fmtKg(kg)}
                 <small>kg</small>
               </span>
-              <button onClick={() => setKg((k) => k + stepFor(k + 0.1))} aria-label="Mere vægt">
+              <button onClick={() => setKg((k) => nextKg(k, dumbbells, 1))} aria-label="Mere vægt">
                 +
               </button>
             </div>

@@ -2,7 +2,7 @@
  * Ren logik til træningsloggen (ingen afhængigheder, testet i logic.test.ts).
  */
 import type { Exercise, Unit } from "./program";
-import { startWeight, stepFor, weightForReps, workingReps, type LoadContext } from "./loads";
+import { atMaxKg, nextKg, startWeight, weightForReps, workingReps, type LoadContext } from "./loads";
 
 export interface SetEntry {
   /** Vægt i kg. For kropsvægtsøvelser: ekstra vægt (oftest 0). */
@@ -214,14 +214,20 @@ export function suggest(ex: Exercise, last: ExerciseLog | null, ctx: LoadContext
       const atTop = prev.filter((s) => s.kg === topKg);
       const best = Math.max(...atTop.map((s) => s.reps));
       const avg = atTop.reduce((a, s) => a + s.reps, 0) / atTop.length;
-      const step = stepFor(topKg);
+      const d = ctx.dumbbells;
+      const up = nextKg(topKg, d, 1);
       const reps = workingReps(ex);
       const all = (kg: number, r: number) => Array.from({ length: Math.max(ex.sets, prev.length) }, () => ({ kg, reps: r }));
 
       // Alle sæt nåede toppen: mere vægt. Langt over: et større spring.
       if (atTop.length >= Math.min(ex.sets, prev.length) && atTop.every((s) => s.reps >= hi)) {
-        const jump = best >= hi + 3 ? Math.max(topKg + step, weightForReps(topKg, best, reps)) : topKg + step;
-        const big = jump > topKg + step;
+        // Allerede på de tungeste håndvægte: flere gentagelser og langsommere tempo i stedet.
+        if (atMaxKg(topKg, d)) {
+          const more = Math.min(hi + 5, best + 1);
+          return { sets: all(topKg, more), hint: `${fmtKg(topKg)} kg er dine tungeste vægte. Gå efter ${more} gange, og sænk vægten langsomt (3–4 sek) for at gøre det sværere.` };
+        }
+        const jump = best >= hi + 3 ? Math.max(up, weightForReps(topKg, best, reps, d)) : up;
+        const big = jump > up;
         return {
           sets: all(jump, big ? reps : lo),
           hint: big
@@ -230,9 +236,9 @@ export function suggest(ex: Exercise, last: ExerciseLog | null, ctx: LoadContext
         };
       }
       // Langt under: mindre vægt.
-      if (avg < lo - 1 && topKg > 1) {
-        const drop = Math.min(topKg - stepFor(topKg - 1), weightForReps(topKg, best, reps));
-        const kg = Math.max(1, drop);
+      if (avg < lo - 1 && topKg > (d ? d.min : 1)) {
+        const drop = Math.min(nextKg(topKg, d, -1), weightForReps(topKg, best, reps, d));
+        const kg = Math.max(d ? d.min : 1, drop);
         return { sets: all(kg, reps), hint: `For tungt sidst (${fmtKg(topKg)} kg, under ${lo} gange). Gå ned til ${fmtKg(kg)} kg, og gå efter ${reps} gange.` };
       }
       if (atTop.some((s) => s.reps < lo) && topKg > KG_STEP) {

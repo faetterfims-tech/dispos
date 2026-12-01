@@ -48,7 +48,7 @@ import {
   type Session,
 } from "@/lib/traening/logic";
 import LineChart from "./LineChart";
-import { LEVELS, afterTest, type LoadContext, type Profile, type Sex } from "@/lib/traening/loads";
+import { LEVELS, afterTest, availableKg, type Dumbbells, type LoadContext, type Profile, type Sex } from "@/lib/traening/loads";
 import WarmupTimer from "./WarmupTimer";
 import SetTimer, { type Flow } from "./SetTimer";
 import { useBeeper } from "./device";
@@ -104,6 +104,8 @@ interface Data {
   equipment?: Equip[] | null;
   /** Erfaring og køn til vægtforslag. */
   profile?: Profile | null;
+  /** Hvad håndvægtene kan stilles på. */
+  dumbbells?: Dumbbells | null;
   /** Hvem er logget ind (ejeren eller en inviteret). */
   me?: { name: string; owner: boolean };
 }
@@ -163,13 +165,13 @@ const weightOn = (body: BodyEntry[], date: string): number | undefined => {
 };
 
 /** Til vægtforslag: seneste kropsvægt og profil. */
-const ctxOf = (data: { body?: BodyEntry[]; profile?: Profile | null } | null): LoadContext => {
+const ctxOf = (data: { body?: BodyEntry[]; profile?: Profile | null; dumbbells?: Dumbbells | null; equipment?: Equip[] | null } | null): LoadContext => {
   const w = [...(data?.body ?? [])].reverse().find((b) => b.weightKg)?.weightKg;
-  return { ...(w ? { bodyKg: w } : {}), ...(data?.profile ? { profile: data.profile } : {}) };
+  return { ...(w ? { bodyKg: w } : {}), ...(data?.profile ? { profile: data.profile } : {}), ...(data?.dumbbells ? { dumbbells: data.dumbbells } : {}) };
 };
 
 /** Når et testsæt er lavet: beregn resten af sættene (kun felter, brugeren ikke selv har rettet). Returnerer samme objekt, hvis intet ændres. */
-function applyTests(d: Draft, exercises: Exercise[]): Draft {
+function applyTests(d: Draft, exercises: Exercise[], dumbbells?: Dumbbells | null): Draft {
   let changed = false;
   const sets = { ...d.sets };
   for (const ex of exercises) {
@@ -181,7 +183,7 @@ function applyTests(d: Draft, exercises: Exercise[]): Draft {
     if (!Number.isFinite(reps) || reps <= 0) continue;
     const key = `${kg}x${reps}`;
     if (t.applied === key) continue;
-    const r = afterTest(ex, kg, reps);
+    const r = afterTest(ex, kg, reps, dumbbells);
     sets[ex.id] = rows.map((row, i) =>
       i === 0
         ? { ...row, applied: key }
@@ -485,6 +487,22 @@ export default function TrainingLog() {
     }
   }
 
+  /** Håndvægtenes fra/til/spring. Vægtforslagene bygges om, hvis træningen ikke er i gang. */
+  async function saveDumbbells(dumbbells: Dumbbells | null) {
+    if (!data || !draft) return;
+    setError(null);
+    try {
+      if (data.configured) await api("POST", { kind: "dumbbells", dumbbells });
+      const next = { ...data, dumbbells };
+      setData(next);
+      persistLocal(next);
+      if (!draft.workout) setDraft(buildDraft(draft.date, draft.dayId, data.sessions, equipOf(data), ctxOf(next), draft.activity));
+      showFlash(dumbbells ? "Håndvægtene er gemt. Vægtforslagene passer nu til dem." : "Håndvægtene er nulstillet.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Kunne ikke gemme håndvægtene.");
+    }
+  }
+
   async function removeSession(id: string) {
     if (!data) return;
     try {
@@ -589,6 +607,7 @@ export default function TrainingLog() {
           loadCtx={ctxOf(data)}
           equipmentChosen={data.equipment != null}
           onEquipment={chooseEquipment}
+          onDumbbells={saveDumbbells}
           onRamp={(on) => saveProfile({ ...(data.profile ?? { level: "ny" }), ramp: on })}
           restToday={restingOn(data.next, data.sessions, today())}
           restFrom={data.next?.restFrom}
@@ -715,6 +734,7 @@ export function TrainTab({
   loadCtx,
   equipmentChosen,
   onEquipment,
+  onDumbbells,
   onRamp,
   restToday,
   restFrom,
@@ -735,6 +755,7 @@ export function TrainTab({
   loadCtx: LoadContext;
   equipmentChosen: boolean;
   onEquipment: (e: Equip[]) => void;
+  onDumbbells: (d: Dumbbells | null) => void;
   /** Slå rolig opstart til/fra. */
   onRamp: (on: boolean) => void;
   /** Hviledag i dag. */
@@ -757,7 +778,7 @@ export function TrainTab({
 
   // Når et testsæt er lavet, beregnes resten af sættene.
   useEffect(() => {
-    if (applyTests(draft, day.exercises) !== draft) update((d) => applyTests(d, day.exercises));
+    if (applyTests(draft, day.exercises, loadCtx.dumbbells) !== draft) update((d) => applyTests(d, day.exercises, loadCtx.dumbbells));
   }, [draft, day.exercises, update]);
   /** En kommende dag, man kigger på. Rører ikke dagens igangværende træning. */
   const [preview, setPreview] = useState<string | null>(null);
@@ -929,7 +950,7 @@ export function TrainTab({
 
   return (
     <>
-      <EquipmentCard equipment={equipment} chosen={equipmentChosen} locked={!!workout} onChange={onEquipment} />
+      <EquipmentCard equipment={equipment} chosen={equipmentChosen} locked={!!workout} onChange={onEquipment} dumbbells={loadCtx.dumbbells ?? null} onDumbbells={onDumbbells} />
 
       <WeekStrip sessions={sessions} selected={draft.date} upNextId={upNextId} order={order} onPick={pickDate} restToday={restToday} />
 
@@ -1155,7 +1176,7 @@ export function TrainTab({
           );
         const testRow = rows[0]?.test ? rows[0] : null;
         const testDone = !!testRow?.done && toNum(testRow.reps) > 0;
-        const testNote = testDone && testRow ? afterTest(ex, testRow.kg ? toNum(testRow.kg) : 0, toNum(testRow.reps)).note : null;
+        const testNote = testDone && testRow ? afterTest(ex, testRow.kg ? toNum(testRow.kg) : 0, toNum(testRow.reps), loadCtx.dumbbells).note : null;
         const showKg = ex.unit === "kg";
         const allDone = rows.length > 0 && rows.every((r) => r.done);
         return (
@@ -1301,6 +1322,7 @@ export function TrainTab({
           initSound={initSound}
           sound={sound}
           onSound={setSound}
+          dumbbells={loadCtx.dumbbells}
         />
       )}
 
@@ -1334,7 +1356,21 @@ export function TrainTab({
 
 /* ---------- Mit udstyr ---------- */
 
-function EquipmentCard({ equipment, chosen, locked, onChange }: { equipment: Equip[]; chosen: boolean; locked: boolean; onChange: (e: Equip[]) => void }) {
+function EquipmentCard({
+  equipment,
+  chosen,
+  locked,
+  onChange,
+  dumbbells,
+  onDumbbells,
+}: {
+  equipment: Equip[];
+  chosen: boolean;
+  locked: boolean;
+  onChange: (e: Equip[]) => void;
+  dumbbells: Dumbbells | null;
+  onDumbbells: (d: Dumbbells | null) => void;
+}) {
   const [open, setOpen] = useState(!chosen);
   const names = EQUIPMENT.filter((e) => equipment.includes(e.id)).map((e) => e.name);
   const program = PROGRAMS.find((p) => p.id === programFor(equipment));
@@ -1345,6 +1381,7 @@ function EquipmentCard({ equipment, chosen, locked, onChange }: { equipment: Equ
       <button className="tr-equip-summary" onClick={() => setOpen(true)}>
         <span>
           <b>Mit udstyr:</b> {names.length ? names.join(", ") : "Intet"}
+          {dumbbells && equipment.includes("haandvaegte") ? ` (${fmtKg(dumbbells.min)}–${fmtKg(dumbbells.max)} kg)` : ""}
         </span>
         <span className="tr-equip-edit">Ret</span>
       </button>
@@ -1379,6 +1416,7 @@ function EquipmentCard({ equipment, chosen, locked, onChange }: { equipment: Equ
           </button>
         ))}
       </div>
+      {equipment.includes("haandvaegte") && <DumbbellFields value={dumbbells} locked={locked} onSave={onDumbbells} />}
       {program && (
         <p className="small" style={{ margin: "0.7rem 0 0" }}>
           Dit program: <b>{program.name}</b> · {program.description}
@@ -1390,6 +1428,55 @@ function EquipmentCard({ equipment, chosen, locked, onChange }: { equipment: Equ
           Det er mit udstyr
         </button>
       )}
+    </div>
+  );
+}
+
+/** Håndvægtenes vægt pr. stk.: fra, til og spring. */
+function DumbbellFields({ value, locked, onSave }: { value: Dumbbells | null; locked: boolean; onSave: (d: Dumbbells | null) => void }) {
+  const str = (n?: number) => (n == null ? "" : fmtKg(n));
+  const [min, setMin] = useState(str(value?.min));
+  const [max, setMax] = useState(str(value?.max));
+  const [step, setStep] = useState(str(value?.step ?? 2));
+  const parsed = { min: toNum(min), max: toNum(max), step: toNum(step) };
+  const valid = parsed.min >= 0.5 && parsed.max >= parsed.min && parsed.max <= 100 && parsed.step >= 0.25 && parsed.step <= 20;
+  const changed = !value || value.min !== parsed.min || value.max !== parsed.max || value.step !== parsed.step;
+  const list = valid ? availableKg(parsed) : [];
+  return (
+    <div className="tr-dumbbells">
+      <strong>🏋️ Mine håndvægte</strong>
+      <p className="small" style={{ margin: "0.2rem 0 0.5rem" }}>
+        Vægt pr. håndvægt. Så foreslår appen kun vægte, du kan stille dem på, og ved de tungeste får du flere gentagelser i stedet.
+      </p>
+      <div className="tr-dumbbell-fields">
+        <label>
+          <span>Fra (kg)</span>
+          <input inputMode="decimal" value={min} placeholder="fx 2" disabled={locked} onChange={(e) => setMin(e.target.value)} />
+        </label>
+        <label>
+          <span>Til (kg)</span>
+          <input inputMode="decimal" value={max} placeholder="fx 24" disabled={locked} onChange={(e) => setMax(e.target.value)} />
+        </label>
+        <label>
+          <span>Spring (kg)</span>
+          <input inputMode="decimal" value={step} placeholder="fx 2" disabled={locked} onChange={(e) => setStep(e.target.value)} />
+        </label>
+      </div>
+      {valid && (
+        <p className="small" style={{ margin: "0.4rem 0 0" }}>
+          Vægte: {list.length > 12 ? `${list.slice(0, 6).map(fmtKg).join(", ")} … ${list.slice(-2).map(fmtKg).join(", ")}` : list.map(fmtKg).join(", ")} kg
+        </p>
+      )}
+      <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
+        <button className="secondary" disabled={locked || !valid || !changed} onClick={() => onSave(parsed)}>
+          Gem håndvægte
+        </button>
+        {value && (
+          <button className="tr-link" disabled={locked} onClick={() => { setMin(""); setMax(""); setStep("2"); onSave(null); }}>
+            Nulstil
+          </button>
+        )}
+      </div>
     </div>
   );
 }
