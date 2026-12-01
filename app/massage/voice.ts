@@ -73,7 +73,17 @@ export function useVoice(tts: boolean): Voice {
   }, []);
 
   const options = useMemo<VoiceOption[]>(
-    () => [...(tts ? NATURAL : []), ...deviceVoices.map((v) => ({ id: `device:${v.voiceURI}`, label: v.name, hint: qualityHint(quality(v)) }))],
+    () => {
+      // Safari kan vise den samme stemme flere gange under samme navn — nummerér dem, så de kan skelnes.
+      const seen = new Map<string, number>();
+      const device = deviceVoices.map((v) => {
+        const n = (seen.get(v.name) ?? 0) + 1;
+        seen.set(v.name, n);
+        const dupes = deviceVoices.filter((x) => x.name === v.name).length;
+        return { id: `device:${v.voiceURI}`, label: dupes > 1 ? `${v.name} (${n})` : v.name, hint: qualityHint(quality(v)) };
+      });
+      return [...(tts ? NATURAL : []), ...device];
+    },
     [tts, deviceVoices],
   );
 

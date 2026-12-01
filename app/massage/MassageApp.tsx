@@ -680,8 +680,8 @@ function VoicePicker({ voice, tts, owner }: { voice: Voice; tts: boolean; owner:
       </ul>
       {!tts && (
         <p className="ms-sub">
-          Mere naturlig stemme: på iPhone kan du hente en forbedret dansk stemme under Indstillinger → Tilgængelighed → Oplæst indhold → Stemmer → Dansk.
-          {owner && " Eller slå Microsofts naturlige stemmer (Christel og Jeppe) til i dispos — se README."}
+          iPhone lader ikke hjemmesider bruge de forbedrede stemmer, man selv har hentet — kun standardstemmen.
+          {owner ? " En naturlig stemme kræver Microsofts stemmer (Christel og Jeppe) — se README." : " Bed Daniel slå de naturlige stemmer til."}
         </p>
       )}
     </div>
