@@ -15,6 +15,12 @@ import {
   PRESSURES,
   receiverOn,
   remainingPlanned,
+  sideAt,
+  zoneMax,
+  stepMax,
+  cue,
+  FINISH_CUE,
+  SHOULDER_SPLIT_MIN,
   totalElapsed,
   wishMinutes,
   zoneElapsed,
@@ -29,7 +35,8 @@ import {
   type Wish,
   type ZoneId,
 } from "@/lib/massage/core";
-import { useBeeper, useWakeLock } from "../traening/device";
+import { useWakeLock } from "../traening/device";
+import { useVoice, type Voice } from "./voice";
 import Body, { type ZoneState } from "./Body";
 import type { Sex } from "./body-geometry";
 
@@ -51,13 +58,18 @@ type Tab = "aften" | "onsker" | "regnskab" | "del";
 type Post = (body: object) => Promise<Snapshot | null>;
 
 const SEX: Record<Person, Sex> = { owner: "m", partner: "f" };
-/** Højeste værdi på skyderne i Ønsker (core tillader op til 30). */
-const SLIDER_MAX = 20;
 const PRESSURE_ICON: Record<Wish["pressure"], string> = { blid: "🪶", mellem: "✋", fast: "💪" };
 
 const daDate = (date: string, opts: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" }) => {
   const [y, m, d] = date.split("-").map(Number);
   return new Intl.DateTimeFormat("da-DK", { ...opts, timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
+};
+
+/** Lægger trin for samme sted sammen (skuldrenes 2 sæt) og fjerner tomme. */
+const mergeZones = (zones: { zone: ZoneId; sec: number }[]) => {
+  const m = new Map<ZoneId, number>();
+  for (const z of zones) if (z.sec > 0) m.set(z.zone, (m.get(z.zone) ?? 0) + z.sec);
+  return [...m].map(([zone, sec]) => ({ zone, sec }));
 };
 
 const pressureName = (p: Wish["pressure"]) => PRESSURES.find((x) => x.id === p)?.name ?? p;
@@ -120,6 +132,18 @@ export default function MassageApp() {
 
   const active = snap?.active ?? null;
   const isActive = !!active;
+  const voice = useVoice();
+
+  // Massagen er slut (også hvis serveren selv afsluttede den): sig det højt.
+  const lastActive = useRef<string | null>(null);
+  useEffect(() => {
+    if (active) lastActive.current = active.id;
+    else if (lastActive.current && snap?.sessions.some((x) => x.id === lastActive.current)) {
+      lastActive.current = null;
+      voice.beep(880, 300, 0.25);
+      voice.speak(FINISH_CUE);
+    } else lastActive.current = null;
+  }, [active, snap, voice]);
 
   // Hent løbende, så begge telefoner viser det samme. Oftere, mens en massage kører.
   useEffect(() => {
@@ -157,7 +181,18 @@ export default function MassageApp() {
         <div className="ms-gap">
           {!snap.configured && <p className="ms-error">Lageret er ikke koblet på endnu — intet bliver gemt.</p>}
           {error && <p className="ms-error">{error}</p>}
-          {tab === "aften" && <Tonight snap={snap} now={now} busy={busy} post={post} goWish={() => setTab("onsker")} />}
+          {tab === "aften" && (
+            <Tonight
+              snap={snap}
+              now={now}
+              busy={busy}
+              post={(b) => {
+                voice.enable(); // trykket på Start låser lyd og stemme op (kræves af iPhone)
+                return post(b);
+              }}
+              goWish={() => setTab("onsker")}
+            />
+          )}
           {tab === "onsker" && <Wishes snap={snap} busy={busy} post={post} />}
           {tab === "regnskab" && <Score snap={snap} busy={busy} post={post} />}
           {tab === "del" && snap.me.person === "owner" && <Share snap={snap} busy={busy} post={post} />}
@@ -175,7 +210,7 @@ export default function MassageApp() {
         </nav>
       )}
 
-      {snap && active && <Running a={active} now={now} names={snap.names} busy={busy} post={post} />}
+      {snap && active && <Running a={active} now={now} names={snap.names} busy={busy} post={post} load={load} voice={voice} />}
     </div>
   );
 }
@@ -265,9 +300,10 @@ function Tonight({ snap, now, busy, post, goWish }: { snap: Snapshot; now: numbe
       </div>
 
       <div className="ms-chips">
-        {plan.map((p) => (
-          <span key={p.zone} className="ms-chip">
-            {zoneName(p.zone)} <b>{Math.round(p.sec / 60)}′</b>
+        {plan.map((p, i) => (
+          <span key={i} className="ms-chip">
+            {zoneName(p.zone)}
+            {p.set ? ` ${p.set}/2` : ""} <b>{(p.sec / 60).toLocaleString("da-DK", { maximumFractionDigits: 1 })}′</b>
           </span>
         ))}
       </div>
@@ -320,31 +356,50 @@ function Tug({ l, names }: { l: Ledger; names: Record<Person, string> }) {
 
 /* ---------- Massagen, der kører (fuld skærm) ---------- */
 
-function Running({ a, now, names, busy, post }: { a: Active; now: number; names: Record<Person, string>; busy: boolean; post: Post }) {
-  const { init, beep } = useBeeper();
-  const [sound, setSound] = useState(false);
+function Running({ a, now, names, busy, post, load, voice }: { a: Active; now: number; names: Record<Person, string>; busy: boolean; post: Post; load: () => void; voice: Voice }) {
+  const { sound, enable, disable, beep, speak } = voice;
   const [menu, setMenu] = useState(false);
   useWakeLock(true);
 
   const cur = a.plan[a.index];
-  const el = zoneElapsed(a, now);
+  const el = Math.min(zoneElapsed(a, now), cur.sec);
   const left = cur.sec - el;
-  const over = left < 0;
   const paused = a.pausedAt !== null;
   const last = a.index === a.plan.length - 1;
+  const sides = sideAt(cur.zone, el, cur.sec);
+  const capSec = stepMax(cur);
 
-  // Bip og vibration, når tiden for en zone er gået — én gang pr. zone.
-  const beeped = useRef<string | null>(null);
+  // Tiden er gået: hent straks, så serveren går videre til næste sted (den gør det også selv).
+  const asked = useRef<string | null>(null);
   const key = `${a.id}:${a.index}`;
   useEffect(() => {
-    if (beeped.current === key || left > 0 || paused) return;
-    const fresh = left > -3; // åbnet midt i overtid: ingen bip
-    beeped.current = key;
-    if (!fresh) return;
-    beep(660, 220, 0.3);
-    setTimeout(() => beep(880, 380, 0.3), 260);
-    navigator.vibrate?.([200, 100, 200]);
-  }, [key, left, paused, beep]);
+    if (left > 0 || paused || asked.current === key) return;
+    asked.current = key;
+    load();
+  }, [left, paused, key, load]);
+
+  // Talt kommando + bip, når et nyt sted begynder ...
+  const announced = useRef<string | null>(null);
+  useEffect(() => {
+    if (paused || announced.current === key) return;
+    announced.current = key;
+    if (zoneElapsed(a, now) > 8) return; // åbnet midt i: ingen kommando
+    beep(660, 160, 0.25);
+    speak(cue(cur, sides?.side ?? null, "start", a.index === 0));
+    navigator.vibrate?.(200);
+  }, [key, paused]);
+
+  // ... og når det er tid til at skifte side.
+  const switched = useRef<string | null>(null);
+  const halfKey = `${key}:${sides?.side ?? ""}`;
+  useEffect(() => {
+    if (sides?.side !== "venstre" || paused || switched.current === halfKey) return;
+    switched.current = halfKey;
+    if (sides.switchIn < cur.sec / 2 - 8) return; // åbnet midt i
+    beep(740, 160, 0.25);
+    speak(cue(cur, "venstre", "switch"));
+    navigator.vibrate?.(250);
+  }, [halfKey]);
 
   // Lås siden bagved, mens timeren er åben.
   useEffect(() => {
@@ -356,13 +411,17 @@ function Running({ a, now, names, busy, post }: { a: Active; now: number; names:
   }, []);
 
   const act = (action: Action) => {
-    init();
-    setSound(true);
+    if (!sound) enable();
     post({ kind: "action", action, rev: a.rev });
   };
 
+  // Status pr. sted. Skuldrene kan stå to gange i planen (2 sæt): "i gang" vinder over "planlagt" over "færdig".
+  const rank: Record<ZoneState, number> = { off: 0, done: 1, planned: 2, selected: 2, current: 3 };
   const states: Partial<Record<ZoneId, ZoneState>> = {};
-  a.plan.forEach((p, i) => (states[p.zone] = i < a.index ? "done" : i === a.index ? "current" : "planned"));
+  a.plan.forEach((p, i) => {
+    const st: ZoneState = i < a.index ? "done" : i === a.index ? "current" : "planned";
+    if (!states[p.zone] || rank[st] > rank[states[p.zone]!]) states[p.zone] = st;
+  });
 
   const R = 54;
   const C = 2 * Math.PI * R;
@@ -382,23 +441,9 @@ function Running({ a, now, names, busy, post }: { a: Active; now: number; names:
             {clock(totalElapsed(a, now))} gået · ca. {clock(remainingPlanned(a, now))} tilbage
           </small>
         </span>
-        {!sound ? (
-          <button
-            className="ms-iconbtn"
-            onClick={() => {
-              init();
-              setSound(true);
-              beep(660, 120, 0.2);
-            }}
-            aria-label="Slå lyd til"
-          >
-            🔈
-          </button>
-        ) : (
-          <span className="ms-iconbtn" aria-hidden>
-            🔊
-          </span>
-        )}
+        <button className={`ms-iconbtn ${sound ? "on" : ""}`} onClick={() => (sound ? disable() : enable(true))} aria-label={sound ? "Slå stemme og lyd fra" : "Slå stemme og lyd til"} aria-pressed={sound}>
+          {sound ? "🔊" : "🔇"}
+        </button>
       </div>
 
       {menu && (
@@ -422,26 +467,35 @@ function Running({ a, now, names, busy, post }: { a: Active; now: number; names:
             {paused ? " · pause" : ""}
           </div>
           <div className="ms-run-zone">{zoneName(cur.zone)}</div>
+          {cur.set && <div className="ms-set">Sæt {cur.set} af 2</div>}
           <div className="ms-dots" aria-hidden>
             {a.plan.map((p, i) => (
-              <i key={p.zone} className={i < a.index ? "done" : i === a.index ? "cur" : ""} />
+              <i key={i} className={i < a.index ? "done" : i === a.index ? "cur" : ""} />
             ))}
           </div>
         </div>
-        <div className={`ms-ring ${over ? "over" : ""}`}>
+        <div className="ms-ring">
           <svg viewBox="0 0 128 128">
             <circle className="bg" cx="64" cy="64" r={R} />
             <circle className="fg" cx="64" cy="64" r={R} strokeDasharray={C} strokeDashoffset={C * (1 - frac)} />
           </svg>
           <div className="ms-ring-in">
-            <div className="ms-ring-time">{over ? `+${clock(-left)}` : clock(left)}</div>
-            <div className="ms-ring-cap">{over ? "ekstra" : `af ${Math.round(cur.sec / 60)} min`}</div>
+            <div className="ms-ring-time">{clock(left)}</div>
+            <div className="ms-ring-cap">af {clock(cur.sec)}</div>
           </div>
         </div>
       </div>
 
+      {sides && (
+        <div className={`ms-sides ${sides.side}`} aria-live="polite">
+          <span className={sides.side === "venstre" ? "on" : "done"}>{sides.side === "venstre" ? "◀ Venstre side" : "Venstre side"}</span>
+          <span className={sides.side === "hoejre" ? "on" : "done"}>{sides.side === "hoejre" ? "Højre side ▶" : "Højre side ✓"}</span>
+          <small>{sides.side === "hoejre" ? `Skift til venstre om ${clock(sides.switchIn)}` : `Nu venstre side · ${clock(sides.switchIn)} tilbage`}</small>
+        </div>
+      )}
+
       <div className="ms-run-stage">
-        <Body sex={SEX[a.receiver]} states={states} />
+        <Body sex={SEX[a.receiver]} states={states} side={sides?.side ?? null} />
       </div>
 
       <p className="ms-tip">{ZONES.find((z) => z.id === cur.zone)?.tip}</p>
@@ -458,13 +512,13 @@ function Running({ a, now, names, busy, post }: { a: Active; now: number; names:
         <button className="ms-ctl ms-ctl-main" disabled={busy} onClick={() => act(paused ? "resume" : "pause")} aria-label={paused ? "Fortsæt" : "Pause"}>
           {paused ? "▶" : "❚❚"}
         </button>
-        <button className="ms-ctl" disabled={busy} onClick={() => act("extend")} aria-label="Et minut mere">
+        <button className="ms-ctl" disabled={busy || cur.sec >= capSec} onClick={() => act("extend")} aria-label="Et minut mere">
           +1′
         </button>
       </div>
 
       <button className="ms-next" disabled={busy} onClick={() => act("next")}>
-        {last ? "Færdig ✓" : `Videre til ${zoneName(a.plan[a.index + 1].zone).toLowerCase()} →`}
+        {last ? "Færdig ✓" : `Videre nu: ${zoneName(a.plan[a.index + 1].zone).toLowerCase()}${a.plan[a.index + 1].set === 2 ? " (sæt 2)" : ""} →`}
       </button>
     </div>
   );
@@ -514,7 +568,8 @@ function Wishes({ snap, busy, post }: { snap: Snapshot; busy: boolean; post: Pos
           {ZONES.map((z) => {
             const on = has(z.id);
             const min = draft.zones.find((x) => x.zone === z.id)?.min ?? z.min;
-            const v = Math.min(min, SLIDER_MAX);
+            const max = zoneMax(z.id);
+            const v = Math.min(min, max);
             return (
               <div key={z.id} className="ms-slider">
                 <div className="ms-slider-head">
@@ -522,16 +577,20 @@ function Wishes({ snap, busy, post }: { snap: Snapshot; busy: boolean; post: Pos
                     <i>{on ? "✓" : ""}</i>
                     {z.name}
                   </button>
-                  {on && <span className="ms-slider-val">{min} min</span>}
+                  {on && (
+                    <span className="ms-slider-val">
+                      {min} min{z.id === "skuldre" && min > SHOULDER_SPLIT_MIN ? ` · 2 sæt à ${(min / 2).toLocaleString("da-DK")}` : ""}
+                    </span>
+                  )}
                 </div>
                 {on && (
                   <input
                     type="range"
                     className="ms-range"
                     min={MIN_ZONE_MIN}
-                    max={SLIDER_MAX}
+                    max={max}
                     value={v}
-                    style={{ "--p": `${((v - MIN_ZONE_MIN) / (SLIDER_MAX - MIN_ZONE_MIN)) * 100}%` } as CSSProperties}
+                    style={{ "--p": `${((v - MIN_ZONE_MIN) / (max - MIN_ZONE_MIN)) * 100}%` } as CSSProperties}
                     onChange={(e) => setMin(z.id, Number(e.currentTarget.value))}
                     aria-label={`Minutter på ${z.name}`}
                   />
@@ -679,8 +738,7 @@ function Score({ snap, busy, post }: { snap: Snapshot; busy: boolean; post: Post
               </div>
               <div className="ms-tl-zones">
                 {names[s.giver]} → {names[s.receiver]} ·{" "}
-                {s.zones
-                  .filter((z) => z.sec > 0)
+                {mergeZones(s.zones)
                   .map((z) => `${zoneName(z.zone)} ${Math.round(z.sec / 60)}′`)
                   .join(" · ")}
               </div>

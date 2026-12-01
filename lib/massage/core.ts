@@ -15,7 +15,7 @@ export const PEOPLE: Person[] = ["owner", "partner"];
 export const isPerson = (v: unknown): v is Person => v === "owner" || v === "partner";
 export const other = (p: Person): Person => (p === "owner" ? "partner" : "owner");
 
-export type ZoneId = "fodder" | "laegge" | "laar" | "baller" | "laend" | "ryg" | "skuldre" | "nakke" | "haender";
+export type ZoneId = "fodder" | "laegge" | "laar" | "baller" | "laend" | "ryg" | "skuldre" | "overarme" | "underarme" | "haender" | "nakke";
 
 export interface Zone {
   id: ZoneId;
@@ -26,7 +26,7 @@ export interface Zone {
   tip: string;
 }
 
-/** I den rækkefølge massagen går: nedefra og op på bagsiden, til sidst hænderne. */
+/** I den rækkefølge massagen går: nedefra og op ad bagsiden, ud ad armene og til sidst nakken. */
 export const ZONES: Zone[] = [
   { id: "fodder", name: "Fødder", min: 3, tip: "Tommelfingre i lange strøg under foden. Tryk på hælen og hver tå." },
   { id: "laegge", name: "Lægge", min: 3, tip: "Lange strøg op mod knæet. Ælt læggen blødt mellem hænderne." },
@@ -35,11 +35,29 @@ export const ZONES: Zone[] = [
   { id: "laend", name: "Lænd", min: 3, tip: "Håndroden langs rygsøjlen, aldrig direkte på knoglerne." },
   { id: "ryg", name: "Ryg", min: 4, tip: "Lange strøg fra lænden op mod skuldrene og ud til siderne." },
   { id: "skuldre", name: "Skuldre", min: 4, tip: "Ælt kappemusklen mellem tommel og fingre. Find knuderne." },
-  { id: "nakke", name: "Nakke", min: 6, tip: "Langsomme cirkler med fingerspidserne op til hårgrænsen. Tag god tid." },
+  { id: "overarme", name: "Overarme", min: 2, tip: "Ælt fra albuen op mod skulderen. Lidt fastere på bagsiden af armen." },
+  { id: "underarme", name: "Underarme", min: 2, tip: "Lange strøg fra håndleddet mod albuen med tommelfingrene." },
   { id: "haender", name: "Hænder", min: 2, tip: "Tryk i håndfladen med tommelfingeren og træk blidt i hver finger." },
+  { id: "nakke", name: "Nakke", min: 6, tip: "Langsomme cirkler med fingerspidserne op til hårgrænsen. Tag god tid." },
 ];
 
 export const ZONE_IDS = ZONES.map((z) => z.id);
+
+/** Steder med en højre og en venstre side. Tiden deles i to: først højre, så venstre. */
+export const SIDED: ZoneId[] = ["fodder", "laegge", "laar", "baller", "overarme", "underarme", "haender"];
+
+export type Side = "hoejre" | "venstre";
+
+/**
+ * Hvilken side der skal masseres nu. Første halvdel af tiden er højre side,
+ * anden halvdel venstre.
+ * Kroppen ses bagfra, så højre side er til højre på tegningen.
+ */
+export function sideAt(zone: ZoneId, elapsedSec: number, plannedSec: number): { side: Side; switchIn: number } | null {
+  if (!SIDED.includes(zone) || elapsedSec >= plannedSec) return null;
+  const half = plannedSec / 2;
+  return elapsedSec < half ? { side: "hoejre", switchIn: Math.ceil(half - elapsedSec) } : { side: "venstre", switchIn: Math.ceil(plannedSec - elapsedSec) };
+}
 export const isZone = (v: unknown): v is ZoneId => typeof v === "string" && (ZONE_IDS as string[]).includes(v);
 export const zoneName = (id: ZoneId) => ZONES.find((z) => z.id === id)?.name ?? id;
 
@@ -52,7 +70,10 @@ export const PRESSURES: { id: Pressure; name: string }[] = [
 const isPressure = (v: unknown): v is Pressure => v === "blid" || v === "mellem" || v === "fast";
 
 export const MIN_ZONE_MIN = 1;
-export const MAX_ZONE_MIN = 30;
+/** Højst 10 min pr. sted pr. gang — skuldrene dog 15 (7½ min pr. side). */
+export const zoneMax = (z: ZoneId) => (z === "skuldre" ? 15 : 10);
+/** Højeste grænse for noget sted (bruges til validering). */
+export const MAX_ZONE_MIN = 15;
 /** Højst så meget "gæld" lægges oven i én massage. Resten venter til næste gang. */
 export const MAX_EXTRA_MIN = 30;
 
@@ -76,7 +97,7 @@ export function sanitizeWish(input: unknown): Wish | null {
     if (!z || typeof z !== "object") continue;
     const { zone, min } = z as Record<string, unknown>;
     if (!isZone(zone) || typeof min !== "number" || !Number.isFinite(min)) continue;
-    mins.set(zone, Math.min(MAX_ZONE_MIN, Math.max(MIN_ZONE_MIN, Math.round(min))));
+    mins.set(zone, Math.min(zoneMax(zone), Math.max(MIN_ZONE_MIN, Math.round(min))));
   }
   const zones = ZONES.filter((z) => mins.has(z.id)).map((z) => ({ zone: z.id, min: mins.get(z.id)! }));
   if (zones.length === 0) return null;
@@ -95,6 +116,8 @@ export interface PlanZone {
   zone: ZoneId;
   /** Planlagt tid i sekunder */
   sec: number;
+  /** Skuldrene over 10 min deles i to sæt: 1 og 2 */
+  set?: 1 | 2;
 }
 
 /** En massage, der er i gang. Gemmes på serveren, så begge telefoner viser det samme. */
@@ -109,15 +132,15 @@ export interface Active {
   note: string;
   /** ms (serverens ur) */
   startedAt: number;
-  /** Nuværende zone i planen */
+  /** Nuværende trin i planen */
   index: number;
-  /** ms — hvornår nuværende zone startede (flyttes frem ved pause) */
+  /** ms — hvornår nuværende trin startede (flyttes frem ved pause) */
   segStart: number;
   /** ms — sat, mens der er pause */
   pausedAt: number | null;
-  /** Faktisk tid på afsluttede zoner */
+  /** Faktisk tid på afsluttede trin (samme index som planen) */
   done: { zone: ZoneId; sec: number }[];
-  /** Tæller op ved hver ændring, så to samtidige tryk ikke springer en zone over */
+  /** Tæller op ved hver ændring, så to samtidige tryk ikke springer et trin over */
   rev: number;
 }
 
@@ -143,25 +166,57 @@ export interface Session {
   extraSec: number;
 }
 
+/** Over så mange minutter deles skuldrene i to sæt. */
+export const SHOULDER_SPLIT_MIN = 10;
+
+/** Højeste tid for ét trin (sekunder). Et skuldersæt kan højst være halvdelen af 15 min. */
+export const stepMax = (p: PlanZone) => (zoneMax(p.zone) * 60) / (p.set ? 2 : 1);
+
+/**
+ * Del skuldrene i to sæt, hvis de har mere end 10 min. Sæt 2 kommer lige før
+ * nakken (eller til sidst), så skuldrene får en tur igen, når de er varme.
+ */
+function splitShoulders(plan: PlanZone[]): PlanZone[] {
+  const i = plan.findIndex((p) => p.zone === "skuldre");
+  if (i < 0 || plan[i].sec <= SHOULDER_SPLIT_MIN * 60) return plan;
+  const first = Math.round(plan[i].sec / 2 / 30) * 30;
+  const out = [...plan];
+  out[i] = { zone: "skuldre", sec: first, set: 1 };
+  const second: PlanZone = { zone: "skuldre", sec: plan[i].sec - first, set: 2 };
+  const neck = out.findIndex((p) => p.zone === "nakke");
+  out.splice(neck < 0 ? out.length : neck, 0, second);
+  return out;
+}
+
 /**
  * Planen ud fra modtagerens ønske (eller standard) plus den tid, giveren skylder.
- * Ekstratiden fordeles efter, hvor meget tid hver zone allerede har.
+ * Ekstratiden fordeles efter, hvor meget tid hvert sted har i forvejen — men aldrig
+ * over grænsen for stedet. Kan den ikke være der, venter resten til næste gang
+ * (regnskabet bygger på faktisk givet tid).
  */
 export function buildPlan(wish: Wish | null, owedSec: number): { plan: PlanZone[]; extraSec: number } {
   const w = wish ?? defaultWish();
-  const extraMin = Math.min(MAX_EXTRA_MIN, Math.max(0, Math.round(owedSec / 60)));
-  const total = wishMinutes(w);
-  // Største-rest-metoden, så summen passer præcist.
-  const raw = w.zones.map((z) => (z.min / total) * extraMin);
-  const add = raw.map(Math.floor);
-  let left = extraMin - add.reduce((s, n) => s + n, 0);
-  const order = raw.map((r, i) => ({ i, rest: r - Math.floor(r) })).sort((a, b) => b.rest - a.rest || b.i - a.i);
-  for (const { i } of order) {
-    if (left <= 0) break;
-    add[i]++;
-    left--;
+  const want = Math.min(MAX_EXTRA_MIN, Math.max(0, Math.round(owedSec / 60)));
+  const base = w.zones.map((z) => Math.min(z.min, zoneMax(z.zone)));
+  const add = base.map(() => 0);
+  let given = 0;
+  while (given < want) {
+    let best = -1;
+    let bestScore = -Infinity;
+    w.zones.forEach((z, i) => {
+      if (base[i] + add[i] >= zoneMax(z.zone)) return;
+      const score = base[i] / (1 + add[i]);
+      if (score > bestScore) {
+        bestScore = score;
+        best = i;
+      }
+    });
+    if (best < 0) break;
+    add[best]++;
+    given++;
   }
-  return { plan: w.zones.map((z, i) => ({ zone: z.zone, sec: (z.min + add[i]) * 60 })), extraSec: extraMin * 60 };
+  const plan = w.zones.map((z, i) => ({ zone: z.zone, sec: (base[i] + add[i]) * 60 }));
+  return { plan: splitShoulders(plan), extraSec: given * 60 };
 }
 
 export function startActive(opts: { id: string; receiver: Person; wish: Wish | null; owedSec: number; now: number }): Active {
@@ -184,13 +239,14 @@ export function startActive(opts: { id: string; receiver: Person; wish: Wish | n
   };
 }
 
-/** Sekunder brugt på nuværende zone. */
+/** Sekunder brugt på nuværende trin. */
 export const zoneElapsed = (a: Active, now: number) => Math.max(0, Math.floor(((a.pausedAt ?? now) - a.segStart) / 1000));
 
 /** Faktisk tid i alt indtil nu. */
-export const totalElapsed = (a: Active, now: number) => a.done.reduce((s, d) => s + d.sec, 0) + (a.index < a.plan.length ? zoneElapsed(a, now) : 0);
+export const totalElapsed = (a: Active, now: number) =>
+  a.done.reduce((s, d) => s + (d?.sec ?? 0), 0) + (a.index < a.plan.length ? Math.min(zoneElapsed(a, now), a.plan[a.index].sec) : 0);
 
-/** Planlagt tid, der er tilbage (resten af nuværende zone + kommende zoner). */
+/** Planlagt tid, der er tilbage (resten af nuværende trin + kommende trin). */
 export function remainingPlanned(a: Active, now: number): number {
   if (a.index >= a.plan.length) return 0;
   const cur = Math.max(0, a.plan[a.index].sec - zoneElapsed(a, now));
@@ -200,7 +256,7 @@ export function remainingPlanned(a: Active, now: number): number {
 export type Action = "next" | "pause" | "resume" | "extend" | "shorten" | "finish" | "cancel";
 export const isAction = (v: unknown): v is Action => typeof v === "string" && ["next", "pause", "resume", "extend", "shorten", "finish", "cancel"].includes(v);
 
-/** Under så mange sekunder tæller en zone ikke med, når man afslutter. */
+/** Under så mange sekunder tæller et trin ikke med, når man afslutter. */
 const MIN_COUNTED_SEC = 5;
 
 export function toSession(a: Active, date: string): Session {
@@ -218,24 +274,24 @@ export function toSession(a: Active, date: string): Session {
   };
 }
 
+/** Afslut nuværende trin og gå videre. Tiden tæller højst den planlagte tid. */
+function closeStep(a: Active, sec: number, nextStart: number): Active {
+  const done = [...a.done];
+  done[a.index] = { zone: a.plan[a.index].zone, sec: Math.max(0, Math.min(sec, a.plan[a.index].sec)) };
+  return { ...a, done, index: a.index + 1, segStart: nextStart, pausedAt: null };
+}
+
+function finished(a: Active, date: string) {
+  const s = toSession(a, date);
+  return { active: null, session: s.sec > 0 ? s : null };
+}
+
 /**
  * Udfør et tryk. Returnerer den nye tilstand: stadig i gang, færdig (med en
  * session, der skal gemmes) eller annulleret (begge null).
  */
 export function applyAction(a: Active, action: Action, now: number, date: string): { active: Active | null; session: Session | null } {
   const bump = (n: Active): Active => ({ ...n, rev: a.rev + 1 });
-  const closeZone = (n: Active, minSec: number): Active => {
-    const sec = zoneElapsed(n, now);
-    const done = [...n.done];
-    if (sec >= minSec) done[n.index] = { zone: n.plan[n.index].zone, sec };
-    else done[n.index] = { zone: n.plan[n.index].zone, sec: 0 };
-    return { ...n, done, index: n.index + 1, segStart: now, pausedAt: null };
-  };
-  const finish = (n: Active) => {
-    const s = toSession(n, date);
-    return { active: null, session: s.sec > 0 ? s : null };
-  };
-
   switch (action) {
     case "cancel":
       return { active: null, session: null };
@@ -247,18 +303,70 @@ export function applyAction(a: Active, action: Action, now: number, date: string
       return { active: bump({ ...a, segStart: a.segStart + (now - a.pausedAt), pausedAt: null }), session: null };
     case "extend":
     case "shorten": {
-      const plan = a.plan.map((p, i) => (i === a.index ? { ...p, sec: Math.max(60, Math.min(MAX_ZONE_MIN * 60, p.sec + (action === "extend" ? 60 : -60))) } : p));
+      const plan = a.plan.map((p, i) => (i === a.index ? { ...p, sec: Math.max(60, Math.min(stepMax(p), p.sec + (action === "extend" ? 60 : -60))) } : p));
       return { active: bump({ ...a, plan }), session: null };
     }
     case "next": {
-      const n = closeZone(a, 0);
-      if (n.index >= n.plan.length) return finish(n);
+      const n = closeStep(a, zoneElapsed(a, now), now);
+      if (n.index >= n.plan.length) return finished(n, date);
       return { active: bump(n), session: null };
     }
-    case "finish":
-      return finish(closeZone(a, MIN_COUNTED_SEC));
+    case "finish": {
+      const el = zoneElapsed(a, now);
+      return finished(closeStep(a, el >= MIN_COUNTED_SEC ? el : 0, now), date);
+    }
   }
 }
+
+/**
+ * Gå automatisk videre, når tiden for et trin er gået — også selvom ingen
+ * telefon er tændt. Det næste trin starter præcis, hvor det forrige sluttede.
+ */
+export function settle(a: Active, now: number, date: string): { active: Active | null; session: Session | null; changed: boolean } {
+  let cur = a;
+  let changed = false;
+  while (cur.pausedAt === null && cur.index < cur.plan.length && now - cur.segStart >= cur.plan[cur.index].sec * 1000) {
+    const step = cur.plan[cur.index].sec;
+    cur = closeStep(cur, step, cur.segStart + step * 1000);
+    changed = true;
+  }
+  if (!changed) return { active: a, session: null, changed: false };
+  if (cur.index >= cur.plan.length) return { ...finished(cur, date), changed: true };
+  return { active: { ...cur, rev: a.rev + 1 }, session: null, changed: true };
+}
+
+/* ---------- Talte kommandoer ---------- */
+
+/** Navn i ental til steder med to sider ("højre fod"). */
+const SIDE_NOUN: Partial<Record<ZoneId, string>> = { fodder: "fod", laegge: "læg", laar: "lår", baller: "balde", overarme: "overarm", underarme: "underarm", haender: "hånd" };
+/** Navn i bestemt form til steder uden sider ("nu ryggen"). */
+const DEF_NOUN: Partial<Record<ZoneId, string>> = { laend: "lænden", ryg: "ryggen", skuldre: "skuldrene", nakke: "nakken" };
+
+/** 90 → "halvandet minut", 150 → "2 og et halvt minut", 45 → "45 sekunder". */
+export function spokenDuration(sec: number): string {
+  if (sec < 60 && sec % 30 !== 0) return `${Math.round(sec)} sekunder`;
+  const halves = Math.round(sec / 30);
+  const m = Math.floor(halves / 2);
+  const half = halves % 2 === 1;
+  if (m === 0) return "et halvt minut";
+  if (half) return m === 1 ? "halvandet minut" : `${m} og et halvt minut`;
+  return m === 1 ? "et minut" : `${m} minutter`;
+}
+
+/** Hvad telefonen siger, når et trin eller en side begynder. */
+export function cue(p: PlanZone, side: Side | null, kind: "start" | "switch", first = false): string {
+  const half = Math.round(p.sec / 2);
+  if (side && SIDE_NOUN[p.zone]) {
+    const s = side === "hoejre" ? "højre" : "venstre";
+    if (kind === "switch") return `Skift til ${s} ${SIDE_NOUN[p.zone]} i ${spokenDuration(half)}.`;
+    return first ? `Vi starter med ${s} ${SIDE_NOUN[p.zone]} i ${spokenDuration(half)}.` : `${s === "højre" ? "Højre" : "Venstre"} ${SIDE_NOUN[p.zone]} i ${spokenDuration(half)}.`;
+  }
+  const name = DEF_NOUN[p.zone] ?? zoneName(p.zone).toLowerCase();
+  if (p.set) return `${p.set === 1 ? "Skuldrene, første sæt," : "Skuldrene igen, andet sæt,"} i ${spokenDuration(p.sec)}.`;
+  return `${first ? "Vi starter med" : "Nu"} ${name} i ${spokenDuration(p.sec)}.`;
+}
+
+export const FINISH_CUE = "Færdig. Massagen er slut.";
 
 /* ---------- Skema ---------- */
 

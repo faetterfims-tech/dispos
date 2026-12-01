@@ -1,13 +1,37 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyAction, buildPlan, clock, defaultWish, ledger, nextMassage, owed, receiverOn, remainingPlanned, sanitizeWish, startActive, totalElapsed, wishMinutes, zoneElapsed, ZONES, type Session } from "./core";
+import {
+  applyAction,
+  buildPlan,
+  clock,
+  cue,
+  defaultWish,
+  ledger,
+  nextMassage,
+  owed,
+  receiverOn,
+  remainingPlanned,
+  sanitizeWish,
+  settle,
+  sideAt,
+  spokenDuration,
+  startActive,
+  totalElapsed,
+  wishMinutes,
+  zoneElapsed,
+  zoneMax,
+  ZONES,
+  type Session,
+} from "./core";
 
 const T0 = 1_764_000_000_000;
 const sec = (s: number) => s * 1000;
 
-test("standardplanen er 30 min, og nakken har mest tid", () => {
+test("standardplanen er 34 min med alle 11 steder, og nakken har mest tid", () => {
   const w = defaultWish();
-  assert.equal(wishMinutes(w), 30);
+  assert.equal(wishMinutes(w), 34);
+  assert.equal(w.zones.length, 11);
+  assert.ok(w.zones.some((z) => z.zone === "overarme") && w.zones.some((z) => z.zone === "underarme"));
   const neck = ZONES.find((z) => z.id === "nakke")!;
   assert.ok(ZONES.every((z) => z.min <= neck.min));
 });
@@ -21,78 +45,114 @@ test("tirsdag masseres Daniel, torsdag Sofie", () => {
   assert.deepEqual(nextMassage("2026-12-04"), { date: "2026-12-08", receiver: "owner", daysAway: 4 });
 });
 
-test("ønsker renses: ukendte zoner fjernes, minutter holdes inden for 1–30, rækkefølge som ZONES", () => {
+test("ønsker renses: ukendte steder fjernes, 1–10 min (skuldre 15), rækkefølge som ZONES", () => {
   const w = sanitizeWish({ zones: [{ zone: "nakke", min: 45 }, { zone: "fodder", min: 0.2 }, { zone: "hoved", min: 5 }, { zone: "ryg", min: "x" }], pressure: "hård", note: "  olie  " });
-  assert.deepEqual(w, { zones: [{ zone: "fodder", min: 1 }, { zone: "nakke", min: 30 }], pressure: "mellem", note: "olie" });
+  assert.deepEqual(w, { zones: [{ zone: "fodder", min: 1 }, { zone: "nakke", min: 10 }], pressure: "mellem", note: "olie" });
+  assert.deepEqual(sanitizeWish({ zones: [{ zone: "skuldre", min: 20 }] })!.zones, [{ zone: "skuldre", min: 15 }]);
   assert.equal(sanitizeWish({ zones: [] }), null);
   assert.equal(sanitizeWish(null), null);
 });
 
-test("gæld lægges oven i planen og fordeles, så summen passer", () => {
-  const w = sanitizeWish({ zones: [{ zone: "ryg", min: 10 }, { zone: "nakke", min: 10 }, { zone: "haender", min: 5 }], pressure: "fast", note: "" })!;
+test("gæld lægges oveni uden at sprænge grænsen, og summen passer", () => {
+  const w = sanitizeWish({ zones: [{ zone: "ryg", min: 6 }, { zone: "nakke", min: 6 }, { zone: "haender", min: 3 }], pressure: "fast", note: "" })!;
   const { plan, extraSec } = buildPlan(w, 7 * 60 + 20); // 7 min 20 s → 7 min
   assert.equal(extraSec, 7 * 60);
-  assert.equal(plan.reduce((s, p) => s + p.sec, 0), (25 + 7) * 60);
-  assert.ok(plan.every((p, i) => p.sec >= w.zones[i].min * 60));
-  // højst 30 min ekstra pr. gang
-  assert.equal(buildPlan(w, 3 * 3600).extraSec, 30 * 60);
-  assert.equal(buildPlan(null, 0).plan.length, ZONES.length);
+  assert.equal(plan.reduce((s, p) => s + p.sec, 0), (15 + 7) * 60);
+  assert.ok(plan.every((p) => p.sec <= zoneMax(p.zone) * 60));
+  // Fuldt: 4 + 4 + 7 min er der plads til, resten venter til næste gang.
+  assert.equal(buildPlan(w, 3 * 3600).extraSec, 15 * 60);
+  // Standardplanen: højst 30 min ekstra pr. gang.
+  assert.equal(buildPlan(defaultWish(), 3 * 3600).extraSec, 30 * 60);
 });
 
-test("timeren: zoner, pause og næste", () => {
+test("skuldre over 10 min deles i to sæt — sæt 2 lige før nakken", () => {
+  const w = sanitizeWish({ zones: [{ zone: "ryg", min: 4 }, { zone: "skuldre", min: 15 }, { zone: "haender", min: 2 }, { zone: "nakke", min: 6 }] })!;
+  const { plan } = buildPlan(w, 0);
+  assert.deepEqual(
+    plan.map((p) => [p.zone, p.sec, p.set ?? 0]),
+    [["ryg", 240, 0], ["skuldre", 450, 1], ["haender", 120, 0], ["skuldre", 450, 2], ["nakke", 360, 0]],
+  );
+  assert.equal(buildPlan(sanitizeWish({ zones: [{ zone: "skuldre", min: 10 }] }), 0).plan.length, 1);
+});
+
+test("timeren går selv videre, når tiden er gået — også uden at nogen trykker", () => {
   const w = sanitizeWish({ zones: [{ zone: "ryg", min: 2 }, { zone: "nakke", min: 3 }], pressure: "blid", note: "" })!;
   let a = startActive({ id: "x", receiver: "partner", wish: w, owedSec: 0, now: T0 });
   assert.equal(a.giver, "owner");
   assert.equal(remainingPlanned(a, T0), 300);
 
-  // 30 s, pause i 60 s, fortsæt — pausen tæller ikke
+  // Pause i 60 s tæller ikke.
   a = applyAction(a, "pause", T0 + sec(30), "d").active!;
-  assert.equal(zoneElapsed(a, T0 + sec(90)), 30);
+  assert.equal(settle(a, T0 + sec(500), "d").changed, false);
   a = applyAction(a, "resume", T0 + sec(90), "d").active!;
   assert.equal(zoneElapsed(a, T0 + sec(100)), 40);
 
-  // giver 30 s ekstra på ryggen, så videre
-  a = applyAction(a, "next", T0 + sec(60 + 150), "d").active!;
-  assert.equal(a.index, 1);
-  assert.equal(a.done[0].sec, 150);
-  a = applyAction(a, "extend", T0 + sec(220), "d").active!;
-  assert.equal(a.plan[1].sec, 240);
-  assert.equal(totalElapsed(a, T0 + sec(270)), 150 + 60);
+  // Ryggen slutter ved 180 s (120 + 60 pause). Ved 200 s er vi 20 s inde i nakken.
+  const r = settle(a, T0 + sec(200), "d");
+  assert.ok(r.changed && r.active);
+  assert.equal(r.active!.index, 1);
+  assert.equal(r.active!.done[0].sec, 120);
+  assert.equal(zoneElapsed(r.active!, T0 + sec(200)), 20);
+  assert.equal(totalElapsed(r.active!, T0 + sec(200)), 140);
 
-  const r = applyAction(a, "next", T0 + sec(210 + 240), "2026-12-03");
-  assert.equal(r.active, null);
-  assert.ok(r.session);
-  assert.equal(r.session!.sec, 150 + 240);
-  assert.equal(r.session!.plannedSec, 120 + 240);
-  assert.equal(r.session!.date, "2026-12-03");
-  assert.equal(r.session!.giver, "owner");
+  // Hele massagen forbi: gemmes automatisk.
+  const end = settle(a, T0 + sec(2000), "2026-12-03");
+  assert.equal(end.active, null);
+  assert.equal(end.session!.sec, 300);
+  assert.equal(end.session!.date, "2026-12-03");
 });
 
-test("afslut midt i: resten tæller ikke, og en helt tom massage gemmes ikke", () => {
-  let a = startActive({ id: "y", receiver: "owner", wish: null, owedSec: 0, now: T0 });
-  a = applyAction(a, "next", T0 + sec(200), "d").active!;
-  const r = applyAction(a, "finish", T0 + sec(203), "d"); // 3 s på lægge tæller ikke
-  assert.equal(r.session!.sec, 200);
-  assert.equal(r.session!.zones[1].sec, 0);
+test("+1 giver ekstra tid (op til grænsen), og det tæller i regnskabet", () => {
+  let a = startActive({ id: "c", receiver: "owner", wish: sanitizeWish({ zones: [{ zone: "nakke", min: 9 }] }), owedSec: 0, now: T0 });
+  a = applyAction(a, "extend", T0, "d").active!;
+  a = applyAction(a, "extend", T0, "d").active!;
+  assert.equal(a.plan[0].sec, 600);
+  const end = settle(a, T0 + sec(3600), "d");
+  assert.equal(end.session!.sec, 600);
+  let s = startActive({ id: "s", receiver: "owner", wish: sanitizeWish({ zones: [{ zone: "skuldre", min: 15 }] }), owedSec: 0, now: T0 });
+  s = applyAction(s, "extend", T0, "d").active!;
+  assert.equal(s.plan[0].sec, 450); // et skuldersæt er højst 7½ min
+});
 
+test("Videre og Afslut: en tom massage gemmes ikke", () => {
+  let a = startActive({ id: "y", receiver: "owner", wish: null, owedSec: 0, now: T0 });
+  a = applyAction(a, "next", T0 + sec(100), "d").active!;
+  assert.equal(a.done[0].sec, 100);
+  const r = applyAction(a, "finish", T0 + sec(103), "d");
+  assert.equal(r.session!.sec, 100);
   const empty = startActive({ id: "z", receiver: "owner", wish: null, owedSec: 0, now: T0 });
   assert.equal(applyAction(empty, "finish", T0 + sec(2), "d").session, null);
   assert.deepEqual(applyAction(empty, "cancel", T0, "d"), { active: null, session: null });
+  const short = applyAction(empty, "shorten", T0, "d").active!;
+  assert.equal(short.plan[0].sec, 120);
+  assert.equal(short.rev, 2);
 });
 
-test("forkortning stopper ved 1 min, og rev tæller op", () => {
-  let a = startActive({ id: "s", receiver: "owner", wish: sanitizeWish({ zones: [{ zone: "nakke", min: 2 }] }), owedSec: 0, now: T0 });
-  a = applyAction(a, "shorten", T0, "d").active!;
-  a = applyAction(a, "shorten", T0, "d").active!;
-  assert.equal(a.plan[0].sec, 60);
-  assert.equal(a.rev, 3);
+test("sider: højre først, så venstre; ingen sider på ryg og skuldre", () => {
+  assert.deepEqual(sideAt("fodder", 0, 180), { side: "hoejre", switchIn: 90 });
+  assert.deepEqual(sideAt("fodder", 90, 180), { side: "venstre", switchIn: 90 });
+  assert.equal(sideAt("ryg", 10, 240), null);
+  assert.equal(sideAt("skuldre", 10, 240), null);
+});
+
+test("talte kommandoer", () => {
+  assert.equal(spokenDuration(90), "halvandet minut");
+  assert.equal(spokenDuration(60), "et minut");
+  assert.equal(spokenDuration(150), "2 og et halvt minut");
+  assert.equal(spokenDuration(360), "6 minutter");
+  assert.equal(spokenDuration(30), "et halvt minut");
+  assert.equal(cue({ zone: "fodder", sec: 180 }, "hoejre", "start", true), "Vi starter med højre fod i halvandet minut.");
+  assert.equal(cue({ zone: "fodder", sec: 180 }, "venstre", "switch"), "Skift til venstre fod i halvandet minut.");
+  assert.equal(cue({ zone: "nakke", sec: 360 }, null, "start"), "Nu nakken i 6 minutter.");
+  assert.equal(cue({ zone: "laegge", sec: 120 }, "hoejre", "start"), "Højre læg i et minut.");
+  assert.equal(cue({ zone: "skuldre", sec: 450, set: 2 }, null, "start"), "Skuldrene igen, andet sæt, i 7 og et halvt minut.");
 });
 
 test("regnskabet: ekstra tid torsdag skal betales tilbage tirsdag", () => {
   const mk = (giver: "owner" | "partner", s: number): Session => ({ id: Math.random().toString(), date: "2026-12-01", receiver: giver === "owner" ? "partner" : "owner", giver, startedAt: "", zones: [], plannedSec: 1800, sec: s, extraSec: 0 });
   const l = ledger([mk("partner", 1800), mk("owner", 1800 + 480)]);
   assert.equal(l.diff, 480);
-  assert.equal(owed(l, "owner"), 480); // Sofie skylder Daniel 8 min
+  assert.equal(owed(l, "owner"), 480);
   assert.equal(owed(l, "partner"), 0);
   assert.equal(buildPlan(null, owed(l, "owner")).extraSec, 480);
 });

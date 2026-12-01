@@ -88,6 +88,8 @@ export interface ZoneShape {
 
 /** Halv bredde af "overkroppen" for zonerne, så armene ikke kommer med. */
 const TORSO: Record<Sex, number> = { m: 36.5, f: 33 };
+/** Hvor armen begynder (x) — lige uden for armhulen. */
+const ARM: Record<Sex, number> = { m: 136.5, f: 129 };
 
 function buildZones(sex: Sex): ZoneShape[] {
   const t = TORSO[sex];
@@ -104,6 +106,9 @@ function buildZones(sex: Sex): ZoneShape[] {
     { zone: "laar", d: `M${L - 4} 228C${L} ${gl} ${CX - 5} ${gl + 2} ${CX} ${gl - 8}C${CX + 5} ${gl + 2} ${R} ${gl} ${R + 4} 228V322H${L - 4}Z` },
     { zone: "laegge", d: rect(60, 322, 140, 399) },
     { zone: "fodder", d: rect(60, 399, 140, 436) },
+    // Armene: alt uden for overkroppen mellem skulderkappen og håndleddet.
+    { zone: "overarme", d: rect(ARM[sex], 113, 175, 167) + rect(25, 113, 200 - ARM[sex], 167) },
+    { zone: "underarme", d: rect(ARM[sex], 167, 175, 221) + rect(25, 167, 200 - ARM[sex], 221) },
     { zone: "haender", d: rect(138.5, 221, 175, 268) + rect(25, 221, 61.5, 268) },
   ];
 }
