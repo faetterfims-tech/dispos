@@ -16,11 +16,25 @@ import {
   startActiveIfNone,
   type Me,
 } from "@/lib/massage-store";
-import { applyAction, copenhagenDate, isAction, isPerson, ledger, owed, sanitizeWish, startActive } from "@/lib/massage/core";
+import { applyAction, copenhagenDate, isAction, isPerson, ledger, owed, sanitizeWish, settle, startActive } from "@/lib/massage/core";
 
 export const dynamic = "force-dynamic";
 
 const fail = (error: string, status: number, extra: object = {}) => NextResponse.json({ ok: false, error, ...extra }, { status });
+
+/**
+ * Gå automatisk videre, når tiden for et sted er gået — uanset om en telefon er
+ * tændt. Kaldes ved hver forespørgsel, så tilstanden altid er opdateret.
+ */
+async function settleActive(): Promise<void> {
+  const a = await getActive();
+  if (!a) return;
+  const r = settle(a, Date.now(), copenhagenDate(a.startedAt));
+  if (!r.changed) return;
+  if (r.session) await saveSession(r.session);
+  if (r.active) await saveActive(r.active);
+  else await clearActive();
+}
 
 /** Alt, appen skal bruge — det samme for Daniel og Sofie (kun linkstyring er Daniels). */
 async function snapshot(me: Me) {
@@ -46,6 +60,7 @@ export async function GET(req: NextRequest) {
   try {
     const me = await massageUser(req);
     if (!me) return fail("Linket virker ikke længere. Bed Daniel om et nyt.", 401);
+    await settleActive();
     return NextResponse.json(await snapshot(me));
   } catch (err) {
     console.error(err);
@@ -82,6 +97,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    await settleActive();
     const now = Date.now();
     let link: string | undefined;
 

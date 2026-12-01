@@ -56,14 +56,18 @@ Programmet ligger i `lib/traening/program.ts`, logikken i `lib/traening/logic.ts
 
 Daniel og Sofie masserer hinanden: **tirsdag masseres Daniel, torsdag Sofie**.
 
-- **Udseende**: eget mørkt "spa"-tema med bundmenu (I aften · Ønsker · Regnskab · Del), uafhængigt af resten af dispos. Kroppene er glatte silhuetter (blå mand, lyserød kvinde, set bagfra) med blød glød på zonerne (`app/massage/Body.tsx`).
-- **I aften**: jer begge side om side — den, der skal masseres, lyser op med planens steder, og man trykker på den anden for at bytte. Planen (steder og minutter) vises som chips. "Start massagen" starter en timer, der går zone for zone (fødder → lægge → lår → baller → lænd → ryg → skuldre → nakke → hænder). Nakken har mest tid som standard (6 af 30 min). Under massagen åbner timeren i fuld skærm: den aktuelle zone gløder i guld på kroppen, færdige zoner dæmpes, en ring tæller ned, og der bipper/vibrerer, når tiden er gået. Man kan give ekstra tid (uret tæller videre som "+"), ±1 min, pause og gå videre. Skærmen holdes tændt.
-- **Fælles på begge telefoner**: massagen, der kører, gemmes på serveren (`massage:active`) med serverens tidsstempler, og begge telefoner henter hvert 2. sekund. Derfor viser de det samme, uanset hvem der starter eller trykker. "Næste" sender den tilstand, telefonen så (`rev`), så to samtidige tryk ikke springer en zone over.
-- **Ønsker**: hver skriver sit eget ønske til næste gang (tryk på kroppen eller listen, skyder med minutter pr. sted, tryk og en note). Ønsket bruges som plan, når man selv skal masseres.
-- **Regnskab (konkurrencen)**: al faktisk givet tid lægges sammen. Giver Daniel 8 min ekstra torsdag, skylder Sofie 8 min, og de lægges automatisk oven i Daniels næste massage (højst 30 min ad gangen, fordelt efter planen). Vist som en tovtrækning. Her ses også et "varmekort" på kroppen over, hvor meget tid hvert sted har fået, og en tidslinje over tidligere massager.
-- **Del** (kun Daniel): laver et personligt link til Sofie (`/m/<token>`). Linket sætter en cookie (`dispos_massage`), som kun giver adgang til `/massage` og `/api/massage`. Kun en sha256-hash af linket gemmes (`massage:partner`). Nyt link = det gamle virker ikke mere.
+- **Udseende**: eget mørkt "spa"-tema med bundbjælke (I aften · Ønsker · Regnskab · Del). Kroppene er glatte silhuetter set bagfra (blå mand, lyserød kvinde) med blød glød på stederne (`app/massage/Body.tsx`, `body-geometry.ts`).
+- **Steder** (i den rækkefølge massagen går): fødder → lægge → lår → baller → lænd → ryg → skuldre → overarme → underarme → hænder → nakke. Standard 34 min, nakken mest (6 min).
+- **Grænser**: højst 10 min pr. sted pr. gang, skuldrene højst 15. Over 10 min deles skuldrene i **2 sæt** — sæt 2 kommer lige før nakken.
+- **Sider**: steder med to sider (fødder, lægge, lår, baller, over-/underarme, hænder) deles i to: først højre, så venstre. Kroppen viser, hvilken side der er i gang.
+- **Timeren** (fuld skærm) **går selv videre**, når tiden for et sted er gået — man behøver ikke røre telefonen. Serveren gør det også, hvis ingen telefon er tændt (`settle()` i `core.ts`, kaldes ved hver forespørgsel). "+1" giver ekstra tid (op til grænsen) og tæller i regnskabet.
+- **Talte kommandoer** via telefonens danske stemme (`app/massage/voice.ts`): "Vi starter med højre fod i halvandet minut", "Skift til venstre fod i halvandet minut", "Nu nakken i 6 minutter", "Skuldrene igen, andet sæt …", "Færdig". Kun den telefon, der trykkede Start (eller slog 🔊 til), taler.
+- **Fælles på begge telefoner**: massagen gemmes på serveren (`massage:active`) med serverens tidsstempler, og telefonerne henter hvert 2. sekund (ellers hvert 10.). Tryk sender den tilstand, telefonen så (`rev`), så to samtidige tryk ikke springer et sted over.
+- **Ønsker**: hver skriver sit eget (tryk på kroppen eller skydere, tryk, note). Ønsket bruges som plan, når man selv skal masseres, og vises for den anden.
+- **Regnskab**: al faktisk givet tid lægges sammen (tovtrækning). Skylder man, lægges tiden oveni næste gang (højst 30 min og aldrig over grænsen for et sted — resten venter). Varmekort på kroppene og tidslinje over tidligere massager.
+- **Del** (kun Daniel): personligt link til Sofie (`/m/<token>`), som sætter en cookie (`dispos_massage`) med adgang til kun `/massage` og `/api/massage`. Kun en sha256-hash gemmes (`massage:partner`).
 
-Logikken ligger i `lib/massage/core.ts` (tests i `core.test.ts`), kroppen i `app/massage/body-geometry.ts`, data i `lib/massage-store.ts` (`massage:active`, `massage:sessions`, `massage:wishes`, `massage:partner`).
+Logikken ligger i `lib/massage/core.ts` (tests i `core.test.ts`), data i `lib/massage-store.ts` (`massage:active`, `massage:sessions`, `massage:wishes`, `massage:partner`).
 
 ## Login og app
 

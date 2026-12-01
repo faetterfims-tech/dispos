@@ -25,6 +25,7 @@ export default function Body({
   heat,
   onZone,
   dim = false,
+  side,
   className = "",
 }: {
   sex: Sex;
@@ -32,6 +33,8 @@ export default function Body({
   heat?: Partial<Record<ZoneId, number>>;
   onZone?: (z: ZoneId) => void;
   dim?: boolean;
+  /** Kun én side af den aktive zone lyser (kroppen ses bagfra: højre = højre på tegningen). */
+  side?: "hoejre" | "venstre" | null;
   className?: string;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -51,6 +54,9 @@ export default function Body({
         <clipPath id={`c${uid}`}>
           <path d={b.outline} />
         </clipPath>
+        <clipPath id={`h${uid}`}>
+          <rect x={side === "venstre" ? -20 : 100} y="-10" width="120" height="460" />
+        </clipPath>
         <filter id={`s${uid}`} x="-20%" y="-20%" width="140%" height="140%">
           <feGaussianBlur stdDeviation="3.5" />
         </filter>
@@ -64,10 +70,12 @@ export default function Body({
       {/* Glød omkring den aktive zone */}
       {current.length > 0 && (
         <g className="ms-aura" filter={`url(#o${uid})`}>
+          <g clipPath={side ? `url(#h${uid})` : undefined}>
           <g clipPath={clip}>
             {current.map((z) => (
               <path key={z.zone} d={z.d} />
             ))}
+          </g>
           </g>
         </g>
       )}
@@ -78,13 +86,17 @@ export default function Body({
       {/* Zoner: én gruppe pr. status, så tilstødende zoner smelter sammen uden kanter */}
       <g clipPath={clip}>
         {GROUPS.map((g) => {
-          const zs = b.zones.filter((z) => states[z.zone] === g);
+          // Med side: den anden halvdel af den aktive zone lyser svagt som "planlagt".
+          const zs = b.zones.filter((z) => states[z.zone] === g || (!!side && g === "planned" && states[z.zone] === "current"));
           if (!zs.length) return null;
+          const half = g === "current" && side;
           return (
-            <g key={g} className={`ms-zg ms-zg-${g}`} filter={`url(#s${uid})`}>
-              {zs.map((z) => (
-                <path key={z.zone} d={z.d} />
-              ))}
+            <g key={g} clipPath={half ? `url(#h${uid})` : undefined}>
+              <g className={`ms-zg ms-zg-${g}`} filter={`url(#s${uid})`}>
+                {zs.map((z) => (
+                  <path key={z.zone} d={z.d} />
+                ))}
+              </g>
             </g>
           );
         })}

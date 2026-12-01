@@ -2392,7 +2392,6 @@ body:has(.ms-app) .topbar {
 .ms-ring .fg {
   stroke: var(--ms-gold);
   stroke-linecap: round;
-  transition: stroke-dashoffset 0.3s linear;
   filter: drop-shadow(0 0 6px rgb(255 207 112 / 0.6));
 }
 
@@ -2440,7 +2439,25 @@ body:has(.ms-app) .topbar {
   min-width: 0;
 }
 
-.ms-run-head .ms-dots {
+.ms-run-head .ms-set {
+  display: inline-block;
+  margin-top: 0.2rem;
+  padding: 0.1rem 0.55rem;
+  border-radius: 99px;
+  background: rgb(255 207 112 / 0.16);
+  color: var(--ms-gold);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ms-iconbtn.on {
+  border-color: var(--ms-gold);
+  background: rgb(255 207 112 / 0.14);
+}
+
+.ms-dots {
   justify-content: flex-start;
 }
 
@@ -2490,6 +2507,48 @@ body:has(.ms-app) .topbar {
 .ms-dots i.cur {
   width: 24px;
   background: var(--ms-gold);
+}
+
+.ms-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  margin-top: 0.7rem;
+}
+
+.ms-sides span {
+  text-align: center;
+  padding: 0.45rem 0.4rem;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--ms-line);
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--ms-faint);
+  white-space: nowrap;
+}
+
+.ms-sides span.on {
+  background: rgb(255 207 112 / 0.16);
+  border-color: var(--ms-gold);
+  color: var(--ms-gold);
+}
+
+.ms-sides.venstre span.done {
+  color: var(--ms-done);
+}
+
+.ms-sides small {
+  grid-column: 1 / -1;
+  text-align: center;
+  color: var(--ms-dim);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ms-sides.venstre small {
+  color: var(--ms-gold);
+  font-weight: 700;
 }
 
 .ms-tip {
