@@ -1,9 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { storeConfigured } from "@/lib/store";
-import { deleteBody, deleteSession, loadAll, saveBody, saveEquipment, saveNext, saveProfile, saveProgram, saveSession } from "@/lib/traening-store";
+import { deleteBody, deleteSession, loadAll, saveBody, saveDumbbells, saveEquipment, saveNext, saveProfile, saveProgram, saveSession } from "@/lib/traening-store";
 import { DAYS, isEquip, isProgramId } from "@/lib/traening/program";
 import { currentUser } from "@/lib/traening-users";
-import { isLevel, isSex } from "@/lib/traening/loads";
+import { isLevel, isSex, sanitizeDumbbells } from "@/lib/traening/loads";
 import { sanitizeBody, sanitizeSession } from "@/lib/traening/logic";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +14,7 @@ const noAccess = () => fail("Linket virker ikke længere. Bed om et nyt.", 401);
 
 /** GET /api/traening — alle pas og kropsmål for den, der er logget ind. */
 export async function GET(req: NextRequest) {
-  if (!storeConfigured()) return NextResponse.json({ configured: false, sessions: [], body: [], next: null, program: "udstyr", equipment: null, profile: null, me: { name: "Daniel", owner: true } });
+  if (!storeConfigured()) return NextResponse.json({ configured: false, sessions: [], body: [], next: null, program: "udstyr", equipment: null, profile: null, dumbbells: null, me: { name: "Daniel", owner: true } });
   try {
     const user = await currentUser(req);
     if (!user) return noAccess();
@@ -25,12 +25,12 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/** POST /api/traening — { kind: "session", session } · { kind: "body", entry } · { kind: "next", dayId, restDate? } (spring over / hviledag) · { kind: "program", program } · { kind: "equipment", equipment } · { kind: "profile", level, sex, ramp? }. */
+/** POST /api/traening — { kind: "session", session } · { kind: "body", entry } · { kind: "next", dayId, restDate? } (spring over / hviledag) · { kind: "program", program } · { kind: "equipment", equipment } · { kind: "dumbbells", dumbbells: {min,max,step} | null } · { kind: "profile", level, sex, ramp? }. */
 export async function POST(req: NextRequest) {
   if (!storeConfigured()) return fail("Lageret er ikke koblet på.", 503);
   const user = await currentUser(req);
   if (!user) return noAccess();
-  let body: { kind?: string; session?: unknown; entry?: unknown; dayId?: unknown; program?: unknown; equipment?: unknown; level?: unknown; sex?: unknown; ramp?: unknown; restDate?: unknown; restFrom?: unknown };
+  let body: { kind?: string; session?: unknown; entry?: unknown; dayId?: unknown; program?: unknown; equipment?: unknown; level?: unknown; sex?: unknown; ramp?: unknown; restDate?: unknown; restFrom?: unknown; dumbbells?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -62,6 +62,12 @@ export async function POST(req: NextRequest) {
       const profile = { level: body.level, ...(isSex(body.sex) ? { sex: body.sex } : {}), ...(typeof body.ramp === "boolean" ? { ramp: body.ramp } : {}) };
       await saveProfile(user.id, profile);
       return NextResponse.json({ ok: true, profile });
+    }
+    if (body.kind === "dumbbells") {
+      const d = body.dumbbells === null ? null : sanitizeDumbbells(body.dumbbells);
+      if (body.dumbbells !== null && !d) return fail("Ugyldige håndvægte. Fra skal være mindst 0,5 kg, til mindst lige så meget, og spring mellem 0,25 og 20 kg.", 422);
+      await saveDumbbells(user.id, d);
+      return NextResponse.json({ ok: true, dumbbells: d });
     }
     if (body.kind === "equipment") {
       if (!Array.isArray(body.equipment) || body.equipment.length > 10) return fail("Ugyldigt udstyr.", 422);

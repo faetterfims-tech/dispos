@@ -2,7 +2,7 @@ import "server-only";
 import type { BodyEntry, NextPointer, Session } from "./traening/logic";
 import { keyPrefix } from "./traening/invite-core";
 import { isEquip, isProgramId, type Equip, type ProgramId } from "./traening/program";
-import { isLevel, isSex, type Profile } from "./traening/loads";
+import { isLevel, isSex, sanitizeDumbbells, type Dumbbells, type Profile } from "./traening/loads";
 import { del, get, hdel, hgetall, hset, set } from "./store";
 import type { PhotoMeta } from "./traening/photos-core";
 
@@ -10,7 +10,7 @@ import type { PhotoMeta } from "./traening/photos-core";
  * Data pr. bruger i Upstash Redis:
  *   <præfiks>sessions → { id: Session-JSON }
  *   <præfiks>body     → { dato: BodyEntry-JSON }
- *   <præfiks>meta     → { next: NextPointer-JSON, program: "udstyr" | "kropsvaegt", equipment: Equip[]-JSON, profile: Profile-JSON }
+ *   <præfiks>meta     → { next: NextPointer-JSON, program: "udstyr" | "kropsvaegt", equipment: Equip[]-JSON, profile: Profile-JSON, dumbbells: {min,max,step}-JSON }
  * Præfikset er "traening:" for ejeren og "traening:u:<id>:" for inviterede.
  */
 const keys = (userId: string) => {
@@ -30,7 +30,7 @@ function parseAll<T>(hash: Record<string, string>): T[] {
   return out;
 }
 
-export async function loadAll(userId: string): Promise<{ sessions: Session[]; body: BodyEntry[]; next: NextPointer | null; program: ProgramId; equipment: Equip[] | null; profile: Profile | null }> {
+export async function loadAll(userId: string): Promise<{ sessions: Session[]; body: BodyEntry[]; next: NextPointer | null; program: ProgramId; equipment: Equip[] | null; profile: Profile | null; dumbbells: Dumbbells | null }> {
   const k = keys(userId);
   const [s, b, m] = await Promise.all([hgetall(k.sessions), hgetall(k.body), hgetall(k.meta)]);
   let next: NextPointer | null = null;
@@ -53,10 +53,17 @@ export async function loadAll(userId: string): Promise<{ sessions: Session[]; bo
   } catch {
     profile = null;
   }
+  let dumbbells: Dumbbells | null = null;
+  try {
+    dumbbells = m.dumbbells ? sanitizeDumbbells(JSON.parse(m.dumbbells)) : null;
+  } catch {
+    dumbbells = null;
+  }
   return {
     next,
     equipment,
     profile,
+    dumbbells,
     program: isProgramId(m.program) ? m.program : "udstyr",
     sessions: parseAll<Session>(s).sort((a, b) => b.date.localeCompare(a.date)),
     body: parseAll<BodyEntry>(b).sort((a, b) => a.date.localeCompare(b.date)),
@@ -115,5 +122,6 @@ export async function deletePhoto(userId: string, id: string): Promise<void> {
   await del(k.full, k.thumb);
 }
 export const saveProgram = (userId: string, program: ProgramId) => hset(keys(userId).meta, { program });
+export const saveDumbbells = (userId: string, d: Dumbbells | null) => hset(keys(userId).meta, { dumbbells: JSON.stringify(d) });
 export const saveEquipment = (userId: string, equipment: Equip[]) => hset(keys(userId).meta, { equipment: JSON.stringify(equipment) });
 export const saveProfile = (userId: string, profile: Profile) => hset(keys(userId).meta, { profile: JSON.stringify(profile) });
