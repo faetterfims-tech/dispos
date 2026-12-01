@@ -1,13 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   buildPlan,
   clock,
   copenhagenDate,
   defaultWish,
   ledger,
-  MAX_ZONE_MIN,
   MIN_ZONE_MIN,
   minutes,
   nextMassage,
@@ -31,7 +30,7 @@ import {
   type ZoneId,
 } from "@/lib/massage/core";
 import { useBeeper, useWakeLock } from "../traening/device";
-import Body, { type ZoneState } from "./Body";
+import Body, { BodyDefs, type ZoneState } from "./Body";
 import type { Sex } from "./body-geometry";
 
 interface Snapshot {
@@ -48,34 +47,33 @@ interface Snapshot {
   error?: string;
 }
 
-type Tab = "massage" | "onsker" | "regnskab" | "del";
+type Tab = "aften" | "onsker" | "regnskab" | "del";
+type Post = (body: object) => Promise<Snapshot | null>;
 
 const SEX: Record<Person, Sex> = { owner: "m", partner: "f" };
+/** Højeste værdi på skyderne i Ønsker (core tillader op til 30). */
+const SLIDER_MAX = 20;
+const PRESSURE_ICON: Record<Wish["pressure"], string> = { blid: "🪶", mellem: "✋", fast: "💪" };
 
-/** "tirsdag 2. dec." ud fra YYYY-MM-DD */
-const daDate = (date: string, opts: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "short" }) => {
+const daDate = (date: string, opts: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" }) => {
   const [y, m, d] = date.split("-").map(Number);
   return new Intl.DateTimeFormat("da-DK", { ...opts, timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d)));
 };
 
 const pressureName = (p: Wish["pressure"]) => PRESSURES.find((x) => x.id === p)?.name ?? p;
 
-function debtLine(l: Ledger, names: Record<Person, string>): { text: string; sub: string; debtor: Person | null } {
-  const m = Math.round(Math.abs(l.diff) / 60);
-  if (m === 0) return { text: "I står lige 🤝", sub: "Ingen skylder noget lige nu.", debtor: null };
+function debtLine(l: Ledger, names: Record<Person, string>): { text: string; sub: string; debtor: Person | null; min: number } {
+  const min = Math.round(Math.abs(l.diff) / 60);
+  if (min === 0) return { text: "I står lige", sub: "Ingen skylder noget lige nu.", debtor: null, min };
   const debtor: Person = l.diff > 0 ? "partner" : "owner";
-  return {
-    text: `${names[debtor]} skylder ${names[other(debtor)]} ${m} min`,
-    sub: `Lægges automatisk oven i næste gang ${names[debtor]} masserer.`,
-    debtor,
-  };
+  return { text: `${names[debtor]} skylder ${names[other(debtor)]} ${min} min`, sub: `Lægges automatisk oveni, næste gang ${names[debtor]} masserer.`, debtor, min };
 }
 
 export default function MassageApp() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<Tab>("massage");
+  const [tab, setTab] = useState<Tab>("aften");
   const offset = useRef(0); // serverens ur − telefonens ur
   const [, setTick] = useState(0);
 
@@ -98,8 +96,8 @@ export default function MassageApp() {
     }
   }, [accept]);
 
-  const post = useCallback(
-    async (body: object): Promise<Snapshot | null> => {
+  const post: Post = useCallback(
+    async (body: object) => {
       setBusy(true);
       try {
         const res = await fetch("/api/massage", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -137,172 +135,196 @@ export default function MassageApp() {
     };
   }, [load, isActive]);
 
-  // Uret tikker lokalt mellem hentningerne.
   useEffect(() => {
-    if (!active) return;
+    if (!isActive) return;
     const id = setInterval(() => setTick((t) => t + 1), 250);
     return () => clearInterval(id);
-  }, [active]);
-
-  if (!snap) {
-    return error ? <p className="notice error">{error}</p> : <p className="muted">Henter …</p>;
-  }
+  }, [isActive]);
 
   const now = Date.now() + offset.current;
-  const { me, names } = snap;
   const tabs: { id: Tab; label: string; icon: string }[] = [
-    { id: "massage", label: "Massage", icon: "💆" },
-    { id: "onsker", label: "Ønsker", icon: "📝" },
+    { id: "aften", label: "I aften", icon: "🌙" },
+    { id: "onsker", label: "Ønsker", icon: "✨" },
     { id: "regnskab", label: "Regnskab", icon: "⚖️" },
-    ...(me.person === "owner" ? [{ id: "del" as Tab, label: "Del", icon: "🔗" }] : []),
+    ...(snap?.me.person === "owner" ? [{ id: "del" as Tab, label: "Del", icon: "💌" }] : []),
   ];
 
   return (
-    <div className="stack">
-      {!snap.configured && <p className="notice">Lageret er ikke koblet på endnu — intet bliver gemt.</p>}
-      {error && <p className="notice error">{error}</p>}
-
-      {active ? (
-        <Running a={active} now={now} names={names} busy={busy} post={post} />
+    <div className="ms-app">
+      <BodyDefs />
+      {!snap ? (
+        error ? <p className="ms-error">{error}</p> : <p className="ms-sub">Tænder stearinlysene …</p>
       ) : (
-        <>
-          <div className="tr-tabs" role="tablist" style={{ gridTemplateColumns: `repeat(${tabs.length}, 1fr)` }}>
-            {tabs.map((t) => (
-              <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
-                <span aria-hidden>{t.icon}</span>
-                {t.label}
-              </button>
-            ))}
-          </div>
-          {tab === "massage" && <Home snap={snap} now={now} busy={busy} post={post} goWish={() => setTab("onsker")} />}
+        <div className="ms-gap">
+          {!snap.configured && <p className="ms-error">Lageret er ikke koblet på endnu — intet bliver gemt.</p>}
+          {error && <p className="ms-error">{error}</p>}
+          {tab === "aften" && <Tonight snap={snap} now={now} busy={busy} post={post} goWish={() => setTab("onsker")} />}
           {tab === "onsker" && <Wishes snap={snap} busy={busy} post={post} />}
           {tab === "regnskab" && <Score snap={snap} busy={busy} post={post} />}
-          {tab === "del" && me.person === "owner" && <Share snap={snap} busy={busy} post={post} />}
-        </>
+          {tab === "del" && snap.me.person === "owner" && <Share snap={snap} busy={busy} post={post} />}
+        </div>
       )}
+
+      {snap && !active && (
+        <nav className="ms-nav" role="tablist">
+          {tabs.map((t) => (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
+              <span aria-hidden>{t.icon}</span>
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {snap && active && <Running a={active} now={now} names={snap.names} busy={busy} post={post} />}
     </div>
   );
 }
 
-type Post = (body: object) => Promise<Snapshot | null>;
+/* ---------- I aften: jer to, planen og start ---------- */
 
-/* ---------- Forsiden: næste massage + start ---------- */
-
-function Home({ snap, now, busy, post, goWish }: { snap: Snapshot; now: number; busy: boolean; post: Post; goWish: () => void }) {
+function Tonight({ snap, now, busy, post, goWish }: { snap: Snapshot; now: number; busy: boolean; post: Post; goWish: () => void }) {
   const { names, sessions, wishes, me } = snap;
   const today = copenhagenDate(now);
   const todays = receiverOn(today);
   const next = nextMassage(today);
   const [receiver, setReceiver] = useState<Person>(todays ?? next.receiver);
   const l = useMemo(() => ledger(sessions), [sessions]);
-  const owedSec = owed(l, receiver);
   const wish = wishes[receiver] ?? null;
-  const { plan, extraSec } = buildPlan(wish, owedSec);
+  const { plan, extraSec } = buildPlan(wish, owed(l, receiver));
   const total = plan.reduce((s, p) => s + p.sec, 0);
   const giver = other(receiver);
   const states: Partial<Record<ZoneId, ZoneState>> = {};
   for (const p of plan) states[p.zone] = "planned";
   const debt = debtLine(l, names);
 
-  // Kvittering lige efter en massage.
   const last = sessions[0];
   const [hideDone, setHideDone] = useState<string | null>(null);
   const showDone = last && hideDone !== last.id && now - Date.parse(last.startedAt) - last.sec * 1000 < 30 * 60_000;
 
-  const when =
-    todays === receiver ? "I dag" : next.receiver === receiver ? (next.daysAway === 1 ? "I morgen" : daDate(next.date)) : `Næste gang ${names[receiver]} masseres`;
+  const tonight = todays === receiver;
+  const when = tonight ? daDate(today) : next.receiver === receiver ? (next.daysAway === 1 ? "I morgen" : daDate(next.date)) : "Ekstra massage";
 
   return (
     <>
       {showDone && last && (
-        <div className="card mz-done-card">
-          <div className="mz-done-emoji" aria-hidden>
-            🎉
-          </div>
+        <div className="ms-panel ms-done">
           <div>
             <strong>
-              {names[last.giver]} masserede {names[last.receiver]} i {minutes(last.sec)}
+              Dejligt! {minutes(last.sec)} til {names[last.receiver]}
             </strong>
-            <span className="muted">
+            <span>
               {last.sec - last.plannedSec >= 60
-                ? `${minutes(last.sec - last.plannedSec)} mere end planlagt — det tæller i regnskabet.`
+                ? `${minutes(last.sec - last.plannedSec)} mere end planlagt — det tæller i regnskabet. `
                 : last.plannedSec - last.sec >= 60
-                  ? `${minutes(last.plannedSec - last.sec)} kortere end planlagt.`
-                  : "Lige efter planen."}{" "}
+                  ? `${minutes(last.plannedSec - last.sec)} kortere end planlagt. `
+                  : "Lige efter planen. "}
               {debt.text}.
             </span>
           </div>
-          <button className="secondary small-btn" onClick={() => setHideDone(last.id)} aria-label="Luk">
+          <button className="ms-iconbtn" onClick={() => setHideDone(last.id)} aria-label="Luk">
             ✕
           </button>
         </div>
       )}
 
-      <div className={`mz-hero ${receiver === "partner" ? "mz-hero-f" : "mz-hero-m"}`}>
-        <div className="mz-hero-text">
-          <div className="mz-hero-when">{when}</div>
-          <div className="mz-hero-title">
-            {names[giver]} masserer {names[receiver]}
-          </div>
-          <div className="mz-hero-meta">
-            {minutes(total)}
-            {extraSec > 0 && ` · heraf ${minutes(extraSec)} som ${names[giver]} skylder`}
-            {wish && ` · ${pressureName(wish.pressure).toLowerCase()} tryk`}
-          </div>
-          {wish?.note && <div className="mz-hero-note">“{wish.note}”</div>}
-          {!wish && (
-            <div className="mz-hero-note">
-              {names[receiver]} har ikke skrevet et ønske endnu — standardplanen bruges.
-              {receiver === me.person && (
-                <>
-                  {" "}
-                  <button className="mz-link" onClick={goWish}>
-                    Skriv dit ønske
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-          <ol className="mz-plan">
-            {plan.map((p) => (
-              <li key={p.zone}>
-                <span>{zoneName(p.zone)}</span>
-                <b>{Math.round(p.sec / 60)} min</b>
-              </li>
-            ))}
-          </ol>
-        </div>
-        <Body sex={SEX[receiver]} states={states} className="mz-hero-body" />
-      </div>
+      <header>
+        <div className="ms-eyebrow">{when}</div>
+        <h1 className="ms-title">
+          {tonight ? "I aften: " : ""}
+          {names[giver]} masserer <em>{names[receiver]}</em>
+        </h1>
+        <p className="ms-sub">
+          {minutes(total)}
+          {extraSec > 0 && ` · heraf ${minutes(extraSec)} som ${names[giver]} skylder`}
+          {wish && ` · ${PRESSURE_ICON[wish.pressure]} ${pressureName(wish.pressure).toLowerCase()} tryk`}
+        </p>
+      </header>
 
-      <div className="tr-choice mz-who" role="group" aria-label="Hvem skal masseres?">
+      <div className="ms-stage">
         {(["owner", "partner"] as Person[]).map((p) => (
-          <button key={p} aria-pressed={receiver === p} onClick={() => setReceiver(p)}>
-            {names[p]} masseres
+          <button key={p} className={`ms-person ${SEX[p]} ${receiver === p ? "on" : ""}`} onClick={() => setReceiver(p)} aria-pressed={receiver === p}>
+            <Body sex={SEX[p]} states={receiver === p ? states : {}} dim={receiver !== p} />
+            <span className="ms-person-name">{names[p]}</span>
+            <span className="ms-person-tag">{receiver === p ? "Masseres" : "Masserer"}</span>
           </button>
         ))}
       </div>
 
-      <button className="save-btn mz-start" disabled={busy} onClick={() => post({ kind: "start", receiver })}>
-        ▶ Start massagen
-      </button>
+      <div className="ms-chips">
+        {plan.map((p) => (
+          <span key={p.zone} className="ms-chip">
+            {zoneName(p.zone)} <b>{Math.round(p.sec / 60)}′</b>
+          </span>
+        ))}
+      </div>
 
-      <div className="card mz-debt-mini">
-        <strong>{debt.text}</strong>
-        <span className="muted">
-          Tirsdag masseres {names.owner}, torsdag {names.partner}. {debt.debtor ? debt.sub : ""}
-        </span>
+      {wish?.note && (
+        <p className="ms-note">
+          “{wish.note}” — {names[receiver]}
+        </p>
+      )}
+      {!wish && (
+        <p className="ms-sub">
+          {names[receiver]} har ikke ønsket noget endnu, så standardplanen bruges.{" "}
+          {receiver === me.person && (
+            <button className="ms-textlink" onClick={goWish}>
+              Skriv dit ønske
+            </button>
+          )}
+        </p>
+      )}
+
+      <div className="ms-start-row">
+        <button className="ms-start" disabled={busy} onClick={() => post({ kind: "start", receiver })}>
+          Start
+        </button>
+        <div className="ms-start-text">
+          <strong>
+            {names[giver]} → {names[receiver]}
+          </strong>
+          <span>
+            Tryk på en af jer ovenfor for at bytte. Tirsdag er det {names.owner}, torsdag {names.partner}.
+          </span>
+        </div>
+      </div>
+
+      <div className="ms-panel">
+        <div className="ms-eyebrow">Regnskabet</div>
+        <div className="ms-big">{debt.text}</div>
+        <Tug l={l} names={names} />
       </div>
     </>
   );
 }
 
-/* ---------- Massagen, der kører ---------- */
+/** Tovtrækning: knuden trækkes mod den, der har givet mest. */
+function Tug({ l, names }: { l: Ledger; names: Record<Person, string> }) {
+  const span = 60 * 60; // ±60 min fylder hele bredden
+  const pos = 50 - (Math.max(-span, Math.min(span, l.diff)) / span) * 50;
+  return (
+    <div className="ms-tug">
+      <div className="ms-tug-track">
+        <div className="ms-tug-knot" style={{ left: `${pos}%` }} />
+      </div>
+      <div className="ms-tug-names">
+        <span>
+          {names.owner} har givet <b>{clock(l.gave.owner)}</b>
+        </span>
+        <span>
+          {names.partner} <b>{clock(l.gave.partner)}</b>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Massagen, der kører (fuld skærm) ---------- */
 
 function Running({ a, now, names, busy, post }: { a: Active; now: number; names: Record<Person, string>; busy: boolean; post: Post }) {
   const { init, beep } = useBeeper();
   const [sound, setSound] = useState(false);
-  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [menu, setMenu] = useState(false);
   useWakeLock(true);
 
   const cur = a.plan[a.index];
@@ -312,7 +334,7 @@ function Running({ a, now, names, busy, post }: { a: Active; now: number; names:
   const paused = a.pausedAt !== null;
   const last = a.index === a.plan.length - 1;
 
-  // Bip og vibration, når tiden for en zone er gået. Kun én gang pr. zone.
+  // Bip og vibration, når tiden for en zone er gået — én gang pr. zone.
   const beeped = useRef<string | null>(null);
   const key = `${a.id}:${a.index}`;
   useEffect(() => {
@@ -320,10 +342,19 @@ function Running({ a, now, names, busy, post }: { a: Active; now: number; names:
     const fresh = left > -3; // åbnet midt i overtid: ingen bip
     beeped.current = key;
     if (!fresh) return;
-    beep(880, 180);
-    setTimeout(() => beep(1175, 260), 230);
+    beep(660, 220, 0.3);
+    setTimeout(() => beep(880, 380, 0.3), 260);
     navigator.vibrate?.([200, 100, 200]);
   }, [key, left, paused, beep]);
+
+  // Lås siden bagved, mens timeren er åben.
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, []);
 
   const act = (action: Action) => {
     init();
@@ -334,91 +365,98 @@ function Running({ a, now, names, busy, post }: { a: Active; now: number; names:
   const states: Partial<Record<ZoneId, ZoneState>> = {};
   a.plan.forEach((p, i) => (states[p.zone] = i < a.index ? "done" : i === a.index ? "current" : "planned"));
 
+  const R = 54;
+  const C = 2 * Math.PI * R;
+  const frac = Math.min(1, el / cur.sec);
+
   return (
-    <div className={`mz-run ${a.receiver === "partner" ? "mz-hero-f" : "mz-hero-m"}`}>
-      <div className="mz-run-top">
+    <div className={`ms-run ${SEX[a.receiver]}`} role="dialog" aria-label="Massage i gang">
+      <div className="ms-run-top">
+        <button className="ms-iconbtn" onClick={() => setMenu((v) => !v)} aria-label="Flere valg">
+          ⋯
+        </button>
         <span>
-          {names[a.giver]} → {names[a.receiver]}
+          {names[a.giver]} → {names[a.receiver]} · {clock(totalElapsed(a, now))} · ca. {clock(remainingPlanned(a, now))} tilbage
         </span>
-        <span>
-          {clock(totalElapsed(a, now))} · ca. {clock(remainingPlanned(a, now))} tilbage
-        </span>
-      </div>
-
-      <div className="mz-run-main">
-        <Body sex={SEX[a.receiver]} states={states} className="mz-run-body" />
-        <div className="mz-run-info">
-          <div className="mz-run-step">
-            Zone {a.index + 1} af {a.plan.length}
-          </div>
-          <div className="mz-run-zone">{zoneName(cur.zone)}</div>
-          <div className={`mz-run-clock ${over ? "over" : ""}`}>{over ? `+${clock(-left)}` : clock(left)}</div>
-          <div className="mz-run-sub">{paused ? "Pause" : over ? "Ekstra tid — tæller i regnskabet" : `af ${minutes(cur.sec)}`}</div>
-          <div className="mz-run-bar">
-            <div style={{ width: `${Math.min(100, (el / cur.sec) * 100)}%` }} />
-          </div>
-        </div>
-      </div>
-
-      <p className="mz-run-tip">{ZONES.find((z) => z.id === cur.zone)?.tip}</p>
-      {(a.note || a.pressure !== "mellem") && (
-        <p className="mz-run-wish">
-          {names[a.receiver]} ønsker {pressureName(a.pressure).toLowerCase()} tryk{a.note ? ` · “${a.note}”` : ""}
-        </p>
-      )}
-
-      <div className="mz-run-buttons">
-        <button className="mz-round" disabled={busy || cur.sec <= 60} onClick={() => act("shorten")} aria-label="Et minut mindre">
-          −1
-        </button>
-        <button className="mz-round mz-round-big" disabled={busy} onClick={() => act(paused ? "resume" : "pause")}>
-          {paused ? "▶" : "❚❚"}
-        </button>
-        <button className="mz-round" disabled={busy} onClick={() => act("extend")} aria-label="Et minut mere">
-          +1
-        </button>
-      </div>
-
-      <button className="mz-next" disabled={busy} onClick={() => act("next")}>
-        {last ? "Færdig ✓" : `Næste: ${zoneName(a.plan[a.index + 1].zone)} →`}
-      </button>
-
-      <ol className="mz-run-list">
-        {a.plan.map((p, i) => (
-          <li key={p.zone} className={i < a.index ? "done" : i === a.index ? "cur" : ""}>
-            <span>{i < a.index ? "✓" : i + 1}</span>
-            {zoneName(p.zone)}
-            <b>{i < a.index ? clock(a.done[i]?.sec ?? 0) : `${Math.round(p.sec / 60)} min`}</b>
-          </li>
-        ))}
-      </ol>
-
-      <div className="mz-run-foot">
-        {!sound && (
+        {!sound ? (
           <button
-            className="mz-ghost"
+            className="ms-iconbtn"
             onClick={() => {
               init();
               setSound(true);
               beep(660, 120, 0.2);
             }}
+            aria-label="Slå lyd til"
           >
-            🔔 Slå lyd til
-          </button>
-        )}
-        <button className="mz-ghost" disabled={busy} onClick={() => act("finish")}>
-          Afslut og gem
-        </button>
-        {confirmCancel ? (
-          <button className="mz-ghost mz-danger" disabled={busy} onClick={() => act("cancel")}>
-            Ja, annullér uden at gemme
+            🔈
           </button>
         ) : (
-          <button className="mz-ghost" onClick={() => setConfirmCancel(true)}>
-            Annullér
-          </button>
+          <span className="ms-iconbtn" aria-hidden>
+            🔊
+          </span>
         )}
       </div>
+
+      {menu && (
+        <div className="ms-run-foot">
+          <button className="ms-quiet" disabled={busy} onClick={() => act("finish")}>
+            Afslut og gem
+          </button>
+          <button className="ms-quiet danger" disabled={busy} onClick={() => act("cancel")}>
+            Annullér uden at gemme
+          </button>
+        </div>
+      )}
+
+      <div className="ms-run-head">
+        <div className="ms-eyebrow">
+          {a.index + 1} af {a.plan.length}
+          {paused ? " · pause" : ""}
+        </div>
+        <div className="ms-run-zone">{zoneName(cur.zone)}</div>
+        <div className="ms-dots" aria-hidden>
+          {a.plan.map((p, i) => (
+            <i key={p.zone} className={i < a.index ? "done" : i === a.index ? "cur" : ""} />
+          ))}
+        </div>
+      </div>
+
+      <div className="ms-run-stage">
+        <Body sex={SEX[a.receiver]} states={states} />
+        <div className={`ms-ring ${over ? "over" : ""}`}>
+          <svg viewBox="0 0 128 128">
+            <circle className="bg" cx="64" cy="64" r={R} />
+            <circle className="fg" cx="64" cy="64" r={R} strokeDasharray={C} strokeDashoffset={C * (1 - frac)} />
+          </svg>
+          <div className="ms-ring-in">
+            <div className="ms-ring-time">{over ? `+${clock(-left)}` : clock(left)}</div>
+            <div className="ms-ring-cap">{over ? "ekstra" : `af ${Math.round(cur.sec / 60)} min`}</div>
+          </div>
+        </div>
+      </div>
+
+      <p className="ms-tip">{ZONES.find((z) => z.id === cur.zone)?.tip}</p>
+      {(a.note || a.pressure !== "mellem") && (
+        <p className="ms-wishline">
+          {PRESSURE_ICON[a.pressure]} {pressureName(a.pressure)} tryk{a.note ? ` · “${a.note}”` : ""}
+        </p>
+      )}
+
+      <div className="ms-controls">
+        <button className="ms-ctl" disabled={busy || cur.sec <= 60} onClick={() => act("shorten")} aria-label="Et minut mindre">
+          −1′
+        </button>
+        <button className="ms-ctl ms-ctl-main" disabled={busy} onClick={() => act(paused ? "resume" : "pause")} aria-label={paused ? "Fortsæt" : "Pause"}>
+          {paused ? "▶" : "❚❚"}
+        </button>
+        <button className="ms-ctl" disabled={busy} onClick={() => act("extend")} aria-label="Et minut mere">
+          +1′
+        </button>
+      </div>
+
+      <button className="ms-next" disabled={busy} onClick={() => act("next")}>
+        {last ? "Færdig ✓" : `Videre til ${zoneName(a.plan[a.index + 1].zone).toLowerCase()} →`}
+      </button>
     </div>
   );
 }
@@ -430,215 +468,219 @@ function Wishes({ snap, busy, post }: { snap: Snapshot; busy: boolean; post: Pos
   const mine = wishes[me.person];
   const [draft, setDraft] = useState<Wish>(() => mine ?? defaultWish());
   const [saved, setSaved] = useState(false);
-  const theirs = wishes[other(me.person)];
+  const partner = other(me.person);
+  const theirs = wishes[partner];
 
   const has = (z: ZoneId) => draft.zones.some((x) => x.zone === z);
-  const toggle = (z: ZoneId) => {
+  const change = (fn: (d: Wish) => Wish) => {
     setSaved(false);
-    setDraft((d) => {
-      if (d.zones.some((x) => x.zone === z)) {
-        if (d.zones.length === 1) return d;
-        return { ...d, zones: d.zones.filter((x) => x.zone !== z) };
-      }
+    setDraft(fn);
+  };
+  const toggle = (z: ZoneId) =>
+    change((d) => {
+      if (d.zones.some((x) => x.zone === z)) return d.zones.length === 1 ? d : { ...d, zones: d.zones.filter((x) => x.zone !== z) };
       const zones = [...d.zones, { zone: z, min: ZONES.find((x) => x.id === z)!.min }];
       return { ...d, zones: ZONES.filter((x) => zones.some((y) => y.zone === x.id)).map((x) => zones.find((y) => y.zone === x.id)!) };
     });
-  };
-  const step = (z: ZoneId, by: number) => {
-    setSaved(false);
-    setDraft((d) => ({ ...d, zones: d.zones.map((x) => (x.zone === z ? { ...x, min: Math.min(MAX_ZONE_MIN, Math.max(MIN_ZONE_MIN, x.min + by)) } : x)) }));
-  };
+  const setMin = (z: ZoneId, min: number) => change((d) => ({ ...d, zones: d.zones.map((x) => (x.zone === z ? { ...x, min } : x)) }));
 
   const states: Partial<Record<ZoneId, ZoneState>> = {};
   for (const z of draft.zones) states[z.zone] = "selected";
+  const theirStates: Partial<Record<ZoneId, ZoneState>> = {};
+  for (const z of theirs?.zones ?? []) theirStates[z.zone] = "selected";
 
   return (
     <>
-      <div className="card stack">
-        <div>
-          <h2>Dit ønske til næste massage</h2>
-          <span className="muted">Tryk på kroppen eller listen for at vælge steder, og sæt tiden. {names[other(me.person)]} ser det, når massagen starter.</span>
-        </div>
-        <div className="mz-wish">
-          <Body sex={SEX[me.person]} states={states} onZone={toggle} className="mz-wish-body" />
-          <ul className="mz-wish-list">
-            {ZONES.map((z) => {
-              const on = has(z.id);
-              const min = draft.zones.find((x) => x.zone === z.id)?.min ?? z.min;
-              return (
-                <li key={z.id} className={on ? "on" : ""}>
-                  <button className="mz-check" aria-pressed={on} onClick={() => toggle(z.id)}>
-                    <span aria-hidden>{on ? "✓" : ""}</span>
+      <header>
+        <div className="ms-eyebrow">Dit ønske</div>
+        <h1 className="ms-title">
+          Næste gang vil jeg have <em>{wishMinutes(draft)} min</em>
+        </h1>
+        <p className="ms-sub">Tryk på kroppen for at vælge steder, og træk i skyderne. {names[partner]} ser det, når massagen starter.</p>
+      </header>
+
+      <div className="ms-wish">
+        <Body sex={SEX[me.person]} states={states} onZone={toggle} />
+        <div className="ms-sliders">
+          {ZONES.map((z) => {
+            const on = has(z.id);
+            const min = draft.zones.find((x) => x.zone === z.id)?.min ?? z.min;
+            const v = Math.min(min, SLIDER_MAX);
+            return (
+              <div key={z.id} className="ms-slider">
+                <div className="ms-slider-head">
+                  <button className="ms-toggle" aria-pressed={on} onClick={() => toggle(z.id)}>
+                    <i>{on ? "✓" : ""}</i>
                     {z.name}
                   </button>
-                  {on && (
-                    <span className="mz-mini-stepper">
-                      <button onClick={() => step(z.id, -1)} disabled={min <= MIN_ZONE_MIN} aria-label={`Mindre tid på ${z.name}`}>
-                        −
-                      </button>
-                      <b>{min}</b>
-                      <button onClick={() => step(z.id, 1)} disabled={min >= MAX_ZONE_MIN} aria-label={`Mere tid på ${z.name}`}>
-                        +
-                      </button>
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+                  {on && <span className="ms-slider-val">{min} min</span>}
+                </div>
+                {on && (
+                  <input
+                    type="range"
+                    className="ms-range"
+                    min={MIN_ZONE_MIN}
+                    max={SLIDER_MAX}
+                    value={v}
+                    style={{ "--p": `${((v - MIN_ZONE_MIN) / (SLIDER_MAX - MIN_ZONE_MIN)) * 100}%` } as CSSProperties}
+                    onChange={(e) => setMin(z.id, Number(e.currentTarget.value))}
+                    aria-label={`Minutter på ${z.name}`}
+                  />
+                )}
+              </div>
+            );
+          })}
         </div>
-        <div className="mz-total">
-          I alt <b>{wishMinutes(draft)} min</b>
-        </div>
-        <div>
-          <span className="tr-field-label">Tryk</span>
-          <div className="tr-choice">
-            {PRESSURES.map((p) => (
-              <button
-                key={p.id}
-                aria-pressed={draft.pressure === p.id}
-                onClick={() => {
-                  setSaved(false);
-                  setDraft((d) => ({ ...d, pressure: p.id }));
-                }}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-        </div>
-        <label className="field">
-          Andet (olie, musik, fokus …)
-          <textarea
-            rows={2}
-            maxLength={300}
-            value={draft.note}
-            placeholder="Fx ekstra tid på højre skulder"
-            onChange={(e) => {
-              setSaved(false);
-              setDraft((d) => ({ ...d, note: e.target.value }));
-            }}
-          />
-        </label>
-        <button
-          className="save-btn"
-          disabled={busy}
-          onClick={async () => {
-            if (await post({ kind: "wish", wish: draft })) setSaved(true);
-          }}
-        >
-          {saved ? "Gemt ✓" : "Gem ønske"}
-        </button>
       </div>
 
-      <div className="card">
-        <h2>{names[other(me.person)]}s ønske</h2>
+      <div>
+        <span className="ms-label">Tryk</span>
+        <div className="ms-seg">
+          {PRESSURES.map((p) => (
+            <button key={p.id} aria-pressed={draft.pressure === p.id} onClick={() => change((d) => ({ ...d, pressure: p.id }))}>
+              <span aria-hidden>{PRESSURE_ICON[p.id]}</span>
+              {p.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <label>
+        <span className="ms-label">Og så … (olie, musik, særlige steder)</span>
+        <textarea rows={2} maxLength={300} value={draft.note} placeholder="Fx ekstra tid på højre skulder" onChange={(e) => change((d) => ({ ...d, note: e.currentTarget.value }))} />
+      </label>
+
+      <button
+        className="ms-pill"
+        disabled={busy}
+        onClick={async () => {
+          if (await post({ kind: "wish", wish: draft })) setSaved(true);
+        }}
+      >
+        {saved ? "Gemt ✓" : "Gem mit ønske"}
+      </button>
+
+      <div className="ms-panel">
+        <div className="ms-eyebrow">{names[partner]}s ønske</div>
         {theirs ? (
-          <>
-            <span className="muted">
-              {wishMinutes(theirs)} min · {pressureName(theirs.pressure).toLowerCase()} tryk
-              {theirs.updatedAt && ` · opdateret ${new Date(theirs.updatedAt).toLocaleDateString("da-DK", { day: "numeric", month: "short" })}`}
-            </span>
-            <p className="mz-their">{theirs.zones.map((z) => `${zoneName(z.zone)} ${z.min}`).join(" · ")}</p>
-            {theirs.note && <p className="mz-their-note">“{theirs.note}”</p>}
-          </>
+          <div className="ms-their">
+            <Body sex={SEX[partner]} states={theirStates} />
+            <div>
+              <div className="ms-big">{wishMinutes(theirs)} min</div>
+              <p className="ms-sub">
+                {PRESSURE_ICON[theirs.pressure]} {pressureName(theirs.pressure)} tryk
+                {theirs.updatedAt && ` · ${new Date(theirs.updatedAt).toLocaleDateString("da-DK", { day: "numeric", month: "short" })}`}
+              </p>
+              <p className="ms-sub">{theirs.zones.map((z) => `${zoneName(z.zone)} ${z.min}′`).join(" · ")}</p>
+              {theirs.note && <p className="ms-note">“{theirs.note}”</p>}
+            </div>
+          </div>
         ) : (
-          <span className="muted">Intet ønske endnu — standardplanen bruges.</span>
+          <p className="ms-sub">Intet ønske endnu — standardplanen bruges.</p>
         )}
       </div>
     </>
   );
 }
 
-/* ---------- Regnskab og historik ---------- */
+/* ---------- Regnskab ---------- */
 
 function Score({ snap, busy, post }: { snap: Snapshot; busy: boolean; post: Post }) {
   const { names, sessions } = snap;
   const l = ledger(sessions);
   const debt = debtLine(l, names);
   const [confirm, setConfirm] = useState<string | null>(null);
-  const maxGave = Math.max(1, l.gave.owner, l.gave.partner);
 
   return (
     <>
-      <div className={`card mz-debt ${debt.debtor ? "" : "even"}`}>
-        <div className="mz-debt-title">{debt.text}</div>
-        <span className="muted">{debt.sub}</span>
-        <div className="mz-versus">
+      <header>
+        <div className="ms-eyebrow">Regnskabet</div>
+        <h1 className="ms-title">
+          {debt.debtor ? (
+            <>
+              {names[debt.debtor]} skylder <em>{debt.min} min</em>
+            </>
+          ) : (
+            <>
+              I står <em>lige</em>
+            </>
+          )}
+        </h1>
+        <p className="ms-sub">{debt.sub}</p>
+      </header>
+
+      <div className="ms-panel">
+        <Tug l={l} names={names} />
+        <div className="ms-stats">
           {(["owner", "partner"] as Person[]).map((p) => (
-            <div key={p} className={`mz-vs ${p === "partner" ? "f" : "m"}`}>
-              <div className="mz-vs-name">{names[p]} har givet</div>
-              <div className="mz-vs-time">{clock(l.gave[p])}</div>
-              <div className="mz-vs-bar">
-                <div style={{ width: `${(l.gave[p] / maxGave) * 100}%` }} />
-              </div>
-              <div className="small">
-                {l.count[p]} massage{l.count[p] === 1 ? "" : "r"}
+            <div key={p} className={`ms-stat ${SEX[p]}`}>
+              <b>{l.count[p]}</b>
+              <span>
+                massage{l.count[p] === 1 ? "" : "r"} givet af {names[p]}
                 {l.count[p] > 0 && ` · ⌀ ${minutes(l.gave[p] / l.count[p])}`}
-              </div>
+              </span>
             </div>
           ))}
         </div>
       </div>
 
       {sessions.length > 0 && (
-        <div className="card">
+        <div className="ms-panel">
           <h2>Hvor på kroppen</h2>
-          <div className="mz-zones-grid">
+          <p className="ms-sub">Jo mere guld, jo mere tid har stedet fået.</p>
+          <div className="ms-heat">
             {(["owner", "partner"] as Person[]).map((p) => {
               const t = zoneTotals(sessions, p);
               const max = Math.max(1, ...Object.values(t));
+              const heat: Partial<Record<ZoneId, number>> = {};
+              for (const z of ZONES) heat[z.id] = t[z.id] / max;
+              const top = ZONES.filter((z) => t[z.id] > 0)
+                .sort((a, b) => t[b.id] - t[a.id])
+                .slice(0, 3);
               return (
                 <div key={p}>
-                  <div className="small">{names[p]} har fået</div>
-                  {ZONES.map((z) => (
-                    <div key={z.id} className={`mz-zbar ${p === "partner" ? "f" : "m"}`}>
-                      <span>{z.name}</span>
-                      <div>
-                        <i style={{ width: `${(t[z.id] / max) * 100}%` }} />
-                      </div>
-                      <b>{Math.round(t[z.id] / 60)}</b>
-                    </div>
-                  ))}
+                  <Body sex={SEX[p]} heat={heat} />
+                  <div className="ms-person-name">{names[p]}</div>
+                  <div className="ms-heat-top">{top.length ? top.map((z) => `${z.name} ${Math.round(t[z.id] / 60)}′`).join(" · ") : "Ingen endnu"}</div>
                 </div>
               );
             })}
           </div>
-          <span className="small">Minutter i alt pr. sted.</span>
         </div>
       )}
 
-      <div className="card">
+      <div className="ms-panel">
         <h2>Tidligere</h2>
-        {sessions.length === 0 && <span className="muted">Ingen massager endnu.</span>}
-        <ul className="mz-history">
+        {sessions.length === 0 && <p className="ms-sub">Ingen massager endnu. Første tirsdag venter.</p>}
+        <ul className="ms-timeline">
           {sessions.map((s) => (
-            <li key={s.id}>
-              <div className="mz-history-head">
-                <strong>{daDate(s.date)}</strong>
+            <li key={s.id} className={SEX[s.giver]}>
+              <div className="ms-tl-head">
+                <strong>{daDate(s.date, { weekday: "long", day: "numeric", month: "short" })}</strong>
                 <span>
-                  {names[s.giver]} → {names[s.receiver]} · <b>{minutes(s.sec)}</b>
+                  {minutes(s.sec)}
                   {Math.abs(s.sec - s.plannedSec) >= 60 && (
-                    <span className={s.sec > s.plannedSec ? "mz-plus" : "mz-minus"}>
+                    <span className={s.sec > s.plannedSec ? "ms-plus" : "ms-minus"}>
                       {" "}
-                      ({s.sec > s.plannedSec ? "+" : "−"}
-                      {minutes(Math.abs(s.sec - s.plannedSec))})
+                      {s.sec > s.plannedSec ? "+" : "−"}
+                      {Math.round(Math.abs(s.sec - s.plannedSec) / 60)}
                     </span>
                   )}
                 </span>
               </div>
-              <div className="small">
+              <div className="ms-tl-zones">
+                {names[s.giver]} → {names[s.receiver]} ·{" "}
                 {s.zones
                   .filter((z) => z.sec > 0)
-                  .map((z) => `${zoneName(z.zone)} ${Math.round(z.sec / 60)}`)
+                  .map((z) => `${zoneName(z.zone)} ${Math.round(z.sec / 60)}′`)
                   .join(" · ")}
               </div>
               {confirm === s.id ? (
-                <button className="mz-ghost mz-danger" disabled={busy} onClick={() => post({ kind: "delete", id: s.id })}>
-                  Ja, slet
+                <button className="ms-quiet danger" disabled={busy} onClick={() => post({ kind: "delete", id: s.id })}>
+                  Ja, slet den
                 </button>
               ) : (
-                <button className="mz-ghost" onClick={() => setConfirm(s.id)}>
+                <button className="ms-quiet" onClick={() => setConfirm(s.id)}>
                   Slet
                 </button>
               )}
@@ -667,31 +709,36 @@ function Share({ snap, busy, post }: { snap: Snapshot; busy: boolean; post: Post
   };
 
   return (
-    <div className="card stack">
-      <div>
-        <h2>Del med {snap.names.partner}</h2>
-        <span className="muted">
-          {snap.names.partner} åbner linket på sin telefon og kommer direkte ind i massage-appen — intet andet i dispos. I ser præcis det samme, og hun kan skrive sine ønsker og starte timeren derfra. Føj siden til hjemmeskærmen, så åbner den som en app.
-        </span>
-      </div>
+    <>
+      <header>
+        <div className="ms-eyebrow">Del</div>
+        <h1 className="ms-title">
+          Inviter <em>{snap.names.partner}</em>
+        </h1>
+        <p className="ms-sub">
+          Med linket kommer {snap.names.partner} direkte ind i massage-appen på sin egen telefon — intet andet i dispos. I ser det samme, og hun kan skrive ønsker og styre timeren. Føj siden til hjemmeskærmen, så åbner den som en app.
+        </p>
+      </header>
 
       {p?.linked && !link && (
-        <p className="notice good">
+        <p className="ms-ok">
           ✓ {snap.names.partner} har adgang
           {p.lastSeen && ` · sidst set ${new Date(p.lastSeen).toLocaleString("da-DK", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`}
         </p>
       )}
 
       {link && (
-        <div className="card tr-invite-fresh stack">
+        <div className="ms-panel ms-gap">
           <strong>Send dette link til {snap.names.partner}</strong>
-          <div className="tr-invite-link">{link}</div>
-          <div className="controls">
+          <div className="ms-link-box">{link}</div>
+          <div className="ms-row">
             {typeof navigator !== "undefined" && "share" in navigator && (
-              <button onClick={() => navigator.share({ title: "Massage", text: "Vores massage-app 💆", url: link }).catch(() => {})}>Del link</button>
+              <button className="ms-pill" onClick={() => navigator.share({ title: "Massage", text: "Vores massage-app 💆", url: link }).catch(() => {})}>
+                Del link
+              </button>
             )}
             <button
-              className="secondary"
+              className="ms-pill ghost"
               onClick={() =>
                 navigator.clipboard
                   ?.writeText(link)
@@ -702,24 +749,24 @@ function Share({ snap, busy, post }: { snap: Snapshot; busy: boolean; post: Post
               {copied ? "Kopieret ✓" : "Kopiér"}
             </button>
           </div>
-          <span className="small">Linket vises kun nu. Laver du et nyt, holder det gamle op med at virke.</span>
+          <p className="ms-sub">Linket vises kun nu. Laver du et nyt, holder det gamle op med at virke.</p>
         </div>
       )}
 
       {!p?.linked && (
-        <label className="field">
-          Navn
-          <input type="text" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} className="mz-input" />
+        <label>
+          <span className="ms-label">Navn</span>
+          <input type="text" className="ms-input" value={name} maxLength={40} onChange={(e) => setName(e.currentTarget.value)} />
         </label>
       )}
 
-      <div className="controls">
-        <button disabled={busy} onClick={make}>
+      <div className="ms-row">
+        <button className="ms-pill" disabled={busy} onClick={make}>
           {p?.linked ? "Lav nyt link" : `Lav link til ${name || "Sofie"}`}
         </button>
         {p?.linked && (
           <button
-            className="secondary"
+            className="ms-pill ghost"
             disabled={busy}
             onClick={async () => {
               await post({ kind: "unlink" });
@@ -730,6 +777,6 @@ function Share({ snap, busy, post }: { snap: Snapshot; busy: boolean; post: Post
           </button>
         )}
       </div>
-    </div>
+    </>
   );
 }
