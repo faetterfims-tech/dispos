@@ -75,3 +75,8 @@ export async function del(...keys: string[]): Promise<void> {
 export async function get(key: string): Promise<string | null> {
   return command<string | null>(["GET", key]);
 }
+
+/** Sætter en streng-nøgle, kun hvis den ikke findes. Sand hvis den blev sat. */
+export async function setIfAbsent(key: string, value: string): Promise<boolean> {
+  return (await command<string | null>(["SET", key, value, "NX"])) === "OK";
+}
