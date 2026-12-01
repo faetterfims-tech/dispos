@@ -30,7 +30,7 @@ import {
   type ZoneId,
 } from "@/lib/massage/core";
 import { useBeeper, useWakeLock } from "../traening/device";
-import Body, { BodyDefs, type ZoneState } from "./Body";
+import Body, { type ZoneState } from "./Body";
 import type { Sex } from "./body-geometry";
 
 interface Snapshot {
@@ -151,7 +151,6 @@ export default function MassageApp() {
 
   return (
     <div className="ms-app">
-      <BodyDefs />
       {!snap ? (
         error ? <p className="ms-error">{error}</p> : <p className="ms-sub">Tænder stearinlysene …</p>
       ) : (
@@ -245,10 +244,24 @@ function Tonight({ snap, now, busy, post, goWish }: { snap: Snapshot; now: numbe
         {(["owner", "partner"] as Person[]).map((p) => (
           <button key={p} className={`ms-person ${SEX[p]} ${receiver === p ? "on" : ""}`} onClick={() => setReceiver(p)} aria-pressed={receiver === p}>
             <Body sex={SEX[p]} states={receiver === p ? states : {}} dim={receiver !== p} />
-            <span className="ms-person-name">{names[p]}</span>
-            <span className="ms-person-tag">{receiver === p ? "Masseres" : "Masserer"}</span>
+            <span className="ms-person-label">
+              <span className="ms-person-name">{names[p]}</span>
+              <span className="ms-person-tag">{receiver === p ? "Masseres" : "Masserer"}</span>
+            </span>
           </button>
         ))}
+      </div>
+
+      <div className="ms-start-row">
+        <button className="ms-start" disabled={busy} onClick={() => post({ kind: "start", receiver })}>
+          Start
+        </button>
+        <div className="ms-start-text">
+          <strong>
+            {names[giver]} → {names[receiver]}
+          </strong>
+          <span>Tryk på en af jer for at bytte.</span>
+        </div>
       </div>
 
       <div className="ms-chips">
@@ -274,20 +287,6 @@ function Tonight({ snap, now, busy, post, goWish }: { snap: Snapshot; now: numbe
           )}
         </p>
       )}
-
-      <div className="ms-start-row">
-        <button className="ms-start" disabled={busy} onClick={() => post({ kind: "start", receiver })}>
-          Start
-        </button>
-        <div className="ms-start-text">
-          <strong>
-            {names[giver]} → {names[receiver]}
-          </strong>
-          <span>
-            Tryk på en af jer ovenfor for at bytte. Tirsdag er det {names.owner}, torsdag {names.partner}.
-          </span>
-        </div>
-      </div>
 
       <div className="ms-panel">
         <div className="ms-eyebrow">Regnskabet</div>
