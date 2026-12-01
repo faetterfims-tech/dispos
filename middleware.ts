@@ -11,16 +11,24 @@ import { AUTH_COOKIE, authToken, basicHeader, passwordFromBasic, safeEqual } fro
  * Undtagelse: træningsappen kan deles via personlige links (/t/<token>).
  * Linket sætter en cookie, og med den kommer man ind i /traening og
  * /api/traening — men intet andet. Selve tjekket af cookien sker i API'et.
+ *
+ * Det samme for massage-appen: Sofies link (/m/<token>) giver adgang til
+ * /massage og /api/massage og intet andet.
  */
 
 /** Samme navn som TRAINING_COOKIE i lib/traening/invite-core.ts (kan ikke importeres i edge). */
 const TRAINING_COOKIE = "dispos_traening";
 
+/** Samme navn som MASSAGE_COOKIE i lib/massage-store.ts. */
+const MASSAGE_COOKIE = "dispos_massage";
+
+const isMassagePath = (path: string) => path === "/massage" || path.startsWith("/massage/") || path === "/api/massage";
+
 const isTrainingPath = (path: string) =>
   path === "/traening" || path.startsWith("/traening/") || path === "/api/traening" || path === "/api/traening/fotos";
 
 /** Sider der skal kunne nås uden login. */
-const isPublicPath = (path: string) => path === "/login" || path === "/api/login" || path.startsWith("/t/");
+const isPublicPath = (path: string) => path === "/login" || path === "/api/login" || path.startsWith("/t/") || path.startsWith("/m/");
 
 export async function middleware(req: NextRequest) {
   const password = process.env.DISPOS_PASSWORD;
@@ -53,6 +61,18 @@ export async function middleware(req: NextRequest) {
     const headers = new Headers(req.headers);
     headers.delete("authorization");
     return NextResponse.next({ request: { headers } });
+  }
+
+  if (isMassagePath(path) && req.cookies.get(MASSAGE_COOKIE)?.value) {
+    const headers = new Headers(req.headers);
+    headers.delete("authorization");
+    return NextResponse.next({ request: { headers } });
+  }
+
+  // Inviterede, der åbner forsiden (fx dispos installeret som app), sendes til deres egen app.
+  if (path === "/") {
+    if (req.cookies.get(MASSAGE_COOKIE)?.value) return NextResponse.redirect(new URL("/massage", req.nextUrl.origin), 303);
+    if (req.cookies.get(TRAINING_COOKIE)?.value) return NextResponse.redirect(new URL("/traening", req.nextUrl.origin), 303);
   }
 
   if (path.startsWith("/api/")) {

@@ -52,8 +52,21 @@ Træningslog til hjemmeprogrammet (4 styrkepas + 2 intervalpas om ugen).
 
 Programmet ligger i `lib/traening/program.ts`, logikken i `lib/traening/logic.ts` (tests i `logic.test.ts`). Data gemmes i Upstash Redis (`traening:sessions`, `traening:body`) via `app/api/traening/route.ts`.
 
+### Massage (`/massage`)
+
+Daniel og Sofie masserer hinanden: **tirsdag masseres Daniel, torsdag Sofie**.
+
+- **Massage**: hvem der masserer hvem næste gang, planen (steder og minutter) og en krop set bagfra (mand/kvinde), hvor stederne er farvet. "Start massagen" starter en timer, der går zone for zone (fødder → lægge → lår → baller → lænd → ryg → skuldre → nakke → hænder). Nakken har mest tid som standard (6 af 30 min). Under massagen lyser den aktuelle zone på kroppen, uret tæller ned, og der bipper/vibrerer, når tiden er gået. Man kan give ekstra tid (uret tæller videre som "+"), ±1 min, pause og gå videre. Skærmen holdes tændt.
+- **Fælles på begge telefoner**: massagen, der kører, gemmes på serveren (`massage:active`) med serverens tidsstempler, og begge telefoner henter hvert 2. sekund. Derfor viser de det samme, uanset hvem der starter eller trykker. "Næste" sender den tilstand, telefonen så (`rev`), så to samtidige tryk ikke springer en zone over.
+- **Ønsker**: hver skriver sit eget ønske til næste gang (tryk på kroppen eller listen, minutter pr. sted, tryk og en note). Ønsket bruges som plan, når man selv skal masseres.
+- **Regnskab (konkurrencen)**: al faktisk givet tid lægges sammen. Giver Daniel 8 min ekstra torsdag, skylder Sofie 8 min, og de lægges automatisk oven i Daniels næste massage (højst 30 min ad gangen, fordelt efter planen). Her ses også minutter pr. sted for hver og alle tidligere massager.
+- **Del** (kun Daniel): laver et personligt link til Sofie (`/m/<token>`). Linket sætter en cookie (`dispos_massage`), som kun giver adgang til `/massage` og `/api/massage`. Kun en sha256-hash af linket gemmes (`massage:partner`). Nyt link = det gamle virker ikke mere.
+
+Logikken ligger i `lib/massage/core.ts` (tests i `core.test.ts`), kroppen i `app/massage/body-geometry.ts`, data i `lib/massage-store.ts` (`massage:active`, `massage:sessions`, `massage:wishes`, `massage:partner`).
+
 ## Login og app
 
+- **Inviterede**, der åbner forsiden (fx når dispos er føjet til hjemmeskærmen), sendes direkte til deres egen app (`/massage` eller `/traening`).
 - **Login:** browsere logger ind på `/login` og huskes i 400 dage med en cookie (`dispos_auth`, en HMAC af `DISPOS_PASSWORD`). Skiftes koden, bliver alle logget ud. Scripts (Home Assistant, curl) kan stadig sende koden som Basic Auth. Logikken ligger i `lib/auth.ts` og `middleware.ts`.
 - **Som app (PWA):** `app/manifest.ts`, ikoner i `public/icons/` og `public/apple-touch-icon.png`, service worker i `public/sw.js` (gemmer kun Next.js' statiske filer, aldrig data; viser `public/offline.html` uden net). Disse filer kan hentes uden login.
 - Installér: iPhone → Safari → Del → *Føj til hjemmeskærm*. Android → Chrome → ⋮ → *Installer app*.

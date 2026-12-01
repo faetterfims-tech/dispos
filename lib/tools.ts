@@ -21,4 +21,10 @@ export const tools: Tool[] = [
     description: "Log pas, vægte og gentagelser, og se fremgangen.",
     icon: "💪",
   },
+  {
+    href: "/massage",
+    name: "Massage",
+    description: "Tirsdag og torsdag: timer, ønsker og hvem der skylder minutter.",
+    icon: "💆",
+  },
 ];
