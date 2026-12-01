@@ -300,7 +300,7 @@ function Tonight({ snap, now, busy, post, goWish }: { snap: Snapshot; now: numbe
 /** Tovtrækning: knuden trækkes mod den, der har givet mest. */
 function Tug({ l, names }: { l: Ledger; names: Record<Person, string> }) {
   const span = 60 * 60; // ±60 min fylder hele bredden
-  const pos = 50 - (Math.max(-span, Math.min(span, l.diff)) / span) * 50;
+  const pos = 50 - (Math.max(-span, Math.min(span, l.diff)) / span) * 46; // 4–96 %, så knuden bliver på banen
   return (
     <div className="ms-tug">
       <div className="ms-tug-track">
@@ -374,8 +374,13 @@ function Running({ a, now, names, busy, post }: { a: Active; now: number; names:
         <button className="ms-iconbtn" onClick={() => setMenu((v) => !v)} aria-label="Flere valg">
           ⋯
         </button>
-        <span>
-          {names[a.giver]} → {names[a.receiver]} · {clock(totalElapsed(a, now))} · ca. {clock(remainingPlanned(a, now))} tilbage
+        <span className="ms-run-who">
+          <b>
+            {names[a.giver]} → {names[a.receiver]}
+          </b>
+          <small>
+            {clock(totalElapsed(a, now))} gået · ca. {clock(remainingPlanned(a, now))} tilbage
+          </small>
         </span>
         {!sound ? (
           <button
@@ -397,31 +402,32 @@ function Running({ a, now, names, busy, post }: { a: Active; now: number; names:
       </div>
 
       {menu && (
-        <div className="ms-run-foot">
-          <button className="ms-quiet" disabled={busy} onClick={() => act("finish")}>
-            Afslut og gem
+        <div className="ms-run-menu" role="menu">
+          <button className="ms-menu-item" disabled={busy} onClick={() => act("finish")}>
+            ✓ Afslut og gem
           </button>
-          <button className="ms-quiet danger" disabled={busy} onClick={() => act("cancel")}>
-            Annullér uden at gemme
+          <button className="ms-menu-item ms-menu-danger" disabled={busy} onClick={() => act("cancel")}>
+            ✕ Annullér uden at gemme
+          </button>
+          <button className="ms-menu-item" onClick={() => setMenu(false)}>
+            Luk
           </button>
         </div>
       )}
 
       <div className="ms-run-head">
-        <div className="ms-eyebrow">
-          {a.index + 1} af {a.plan.length}
-          {paused ? " · pause" : ""}
+        <div className="ms-run-headtext">
+          <div className="ms-eyebrow">
+            {a.index + 1} af {a.plan.length}
+            {paused ? " · pause" : ""}
+          </div>
+          <div className="ms-run-zone">{zoneName(cur.zone)}</div>
+          <div className="ms-dots" aria-hidden>
+            {a.plan.map((p, i) => (
+              <i key={p.zone} className={i < a.index ? "done" : i === a.index ? "cur" : ""} />
+            ))}
+          </div>
         </div>
-        <div className="ms-run-zone">{zoneName(cur.zone)}</div>
-        <div className="ms-dots" aria-hidden>
-          {a.plan.map((p, i) => (
-            <i key={p.zone} className={i < a.index ? "done" : i === a.index ? "cur" : ""} />
-          ))}
-        </div>
-      </div>
-
-      <div className="ms-run-stage">
-        <Body sex={SEX[a.receiver]} states={states} />
         <div className={`ms-ring ${over ? "over" : ""}`}>
           <svg viewBox="0 0 128 128">
             <circle className="bg" cx="64" cy="64" r={R} />
@@ -432,6 +438,10 @@ function Running({ a, now, names, busy, post }: { a: Active; now: number; names:
             <div className="ms-ring-cap">{over ? "ekstra" : `af ${Math.round(cur.sec / 60)} min`}</div>
           </div>
         </div>
+      </div>
+
+      <div className="ms-run-stage">
+        <Body sex={SEX[a.receiver]} states={states} />
       </div>
 
       <p className="ms-tip">{ZONES.find((z) => z.id === cur.zone)?.tip}</p>
@@ -675,7 +685,7 @@ function Score({ snap, busy, post }: { snap: Snapshot; busy: boolean; post: Post
                   .join(" · ")}
               </div>
               {confirm === s.id ? (
-                <button className="ms-quiet danger" disabled={busy} onClick={() => post({ kind: "delete", id: s.id })}>
+                <button className="ms-quiet ms-quiet-danger" disabled={busy} onClick={() => post({ kind: "delete", id: s.id })}>
                   Ja, slet den
                 </button>
               ) : (
