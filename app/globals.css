@@ -1818,6 +1818,7 @@ button.danger {
 }
 
 /* ---------- Massage (eget mørkt "spa"-tema) ---------- */
+html:has(.ms-app),
 body:has(.ms-app) {
   background: #0d0b14;
   color-scheme: dark;
@@ -1844,7 +1845,7 @@ body:has(.ms-app) .topbar {
   --ms-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
   position: relative;
   margin: -1rem calc(-16px - env(safe-area-inset-right)) 0 calc(-16px - env(safe-area-inset-left));
-  padding: 1.2rem calc(18px + env(safe-area-inset-right)) calc(7rem + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
+  padding: 1.2rem calc(18px + env(safe-area-inset-right)) calc(6.5rem + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
   min-height: calc(100vh - 3.2rem);
   min-height: calc(100dvh - 3.2rem);
   color: var(--ms-text);
@@ -1983,7 +1984,11 @@ body:has(.ms-app) .topbar {
 }
 
 .ms-zg-selected {
-  opacity: 0.85;
+  opacity: 1;
+}
+
+.ms-heat-shade {
+  fill: rgb(6 4 12 / 0.55);
 }
 
 .ms-zg-current {
@@ -2096,17 +2101,9 @@ body:has(.ms-app) .topbar {
 }
 
 .ms-chips {
-  margin-top: 0.4rem !important;
   display: flex;
+  flex-wrap: wrap;
   gap: 0.4rem;
-  overflow-x: auto;
-  scrollbar-width: none;
-  margin: 0 -18px;
-  padding: 0 18px;
-}
-
-.ms-chips::-webkit-scrollbar {
-  display: none;
 }
 
 .ms-chip {
@@ -2231,49 +2228,48 @@ body:has(.ms-app) .topbar {
   line-height: 1.15;
 }
 
-/* Bundmenu */
+/* Bundmenu: fast bjælke i bunden (ikke svævende), så den aldrig ligger oven på indhold */
 .ms-nav {
   position: fixed;
   z-index: 30;
-  left: 50%;
-  bottom: calc(14px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
-  gap: 0.2rem;
-  padding: 0.35rem;
-  border-radius: 99px;
-  background: rgb(24 20 34 / 0.82);
-  border: 1px solid var(--ms-line);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.4rem calc(10px + env(safe-area-inset-right)) calc(0.4rem + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
+  background: #110e19;
+  border-top: 1px solid var(--ms-line);
 }
 
 .ms-nav button {
+  flex: 1;
+  max-width: 120px;
   white-space: nowrap;
   border: 0;
   background: transparent;
   color: var(--ms-dim) !important;
-  border-radius: 99px;
-  min-height: 46px;
-  min-width: 70px;
-  padding: 0.3rem 0.7rem;
+  border-radius: 14px;
+  min-height: 50px;
+  padding: 0.25rem 0.3rem;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  gap: 0.05rem;
+  letter-spacing: 0.03em;
+  gap: 0.1rem;
 }
 
 .ms-nav button span {
-  font-size: 1.1rem;
+  font-size: 1.15rem;
   line-height: 1;
 }
 
 .ms-nav button[aria-selected="true"] {
-  background: rgb(255 255 255 / 0.1);
+  background: rgb(255 255 255 / 0.09);
   color: var(--ms-text) !important;
 }
 
@@ -2300,9 +2296,38 @@ body:has(.ms-app) .topbar {
   --tint: rgb(255 93 143 / 0.22);
 }
 
-.ms-run-top span:not(.ms-iconbtn) {
-  text-align: center;
-  font-size: 0.8rem;
+.ms-run-menu {
+  position: absolute;
+  z-index: 2;
+  top: calc(60px + env(safe-area-inset-top));
+  left: calc(18px + env(safe-area-inset-left));
+  display: grid;
+  min-width: 240px;
+  padding: 0.35rem;
+  border-radius: 18px;
+  background: #1c1726;
+  border: 1px solid var(--ms-line);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.55);
+}
+
+.ms-menu-item {
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
+  min-height: 46px;
+  padding: 0.4rem 0.8rem;
+  text-align: left;
+  font-weight: 600;
+  color: var(--ms-text) !important;
+}
+
+.ms-menu-item + .ms-menu-item {
+  border-top: 1px solid var(--ms-line);
+
+}
+
+.ms-menu-danger {
+  color: #ff8f8f !important;
 }
 
 .ms-run-top {
@@ -2329,26 +2354,24 @@ body:has(.ms-app) .topbar {
 
 .ms-run-stage {
   position: relative;
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 1fr;
-  place-items: center;
-  margin: 0.4rem 0;
+  flex: 1 1 0;
+  min-height: 170px;
+  margin: 0.5rem 0;
 }
 
+/* Kroppen fylder præcis scenen og kan aldrig flyde ud over tekst og knapper. */
 .ms-run-stage .ms-body {
+  position: absolute;
+  inset: 0;
+  width: 100%;
   height: 100%;
-  max-height: 52vh;
-  width: auto;
 }
 
 .ms-ring {
-  position: absolute;
-  right: 0;
-  top: 4%;
-  width: 132px;
-  height: 132px;
+  position: relative;
+  flex: none;
+  width: 112px;
+  height: 112px;
 }
 
 .ms-ring svg {
@@ -2386,7 +2409,7 @@ body:has(.ms-app) .topbar {
 }
 
 .ms-ring-time {
-  font-size: 1.85rem;
+  font-size: 1.55rem;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
@@ -2406,12 +2429,41 @@ body:has(.ms-app) .topbar {
 }
 
 .ms-run-head {
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin-top: 0.8rem;
+}
+
+.ms-run-headtext {
+  min-width: 0;
+}
+
+.ms-run-head .ms-dots {
+  justify-content: flex-start;
+}
+
+.ms-run-who {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.ms-run-who b {
+  color: var(--ms-text);
+  font-size: 0.9rem;
+}
+
+.ms-run-who small {
+  font-size: 0.78rem;
 }
 
 .ms-run-zone {
   font-family: var(--ms-serif);
-  font-size: 2.6rem;
+  font-size: 2.4rem;
   font-weight: 600;
   line-height: 1.05;
 }
@@ -2511,7 +2563,7 @@ body:has(.ms-app) .topbar {
   font-weight: 600;
 }
 
-.ms-quiet.danger {
+.ms-quiet.ms-quiet-danger {
   color: #ff8f8f !important;
 }
 
@@ -2860,13 +2912,24 @@ body:has(.ms-app) .topbar {
 
 @media (max-height: 700px) {
   .ms-ring {
-    width: 108px;
-    height: 108px;
+    width: 96px;
+    height: 96px;
   }
   .ms-ring-time {
-    font-size: 1.5rem;
+    font-size: 1.3rem;
   }
   .ms-run-zone {
-    font-size: 2.1rem;
+    font-size: 2rem;
+  }
+  .ms-ctl {
+    width: 52px;
+    height: 52px;
+  }
+  .ms-ctl-main {
+    width: 66px;
+    height: 66px;
+  }
+  .ms-next {
+    min-height: 52px;
   }
 }

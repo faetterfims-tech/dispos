@@ -88,11 +88,12 @@ export default function Body({
             </g>
           );
         })}
+        {heat && <path d={b.outline} className="ms-heat-shade" />}
         {heat && (
           <g className="ms-zg ms-zg-heat" filter={`url(#s${uid})`}>
             {b.zones.map((z) => {
               const h = heat[z.zone] ?? 0;
-              return h > 0 ? <path key={z.zone} d={z.d} style={{ opacity: 0.12 + h * 0.8 }} /> : null;
+              return h > 0 ? <path key={z.zone} d={z.d} style={{ opacity: Math.min(1, 0.05 + h * h * 0.95) }} /> : null;
             })}
           </g>
         )}
