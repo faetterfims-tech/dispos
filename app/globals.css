@@ -1939,66 +1939,75 @@ body:has(.ms-app) .topbar {
 }
 
 .ms-floor {
-  fill: rgb(0 0 0 / 0.45);
+  fill: rgb(0 0 0 / 0.5);
   filter: blur(3px);
+}
+
+.ms-hair {
+  fill: rgb(0 0 0 / 0.28);
+}
+
+.ms-rim {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.16);
+  stroke-width: 0.8;
 }
 
 .ms-lines path {
   fill: none;
-  stroke: rgb(255 255 255 / 0.16);
-  stroke-width: 1.1;
+  stroke: rgb(255 255 255 / 0.12);
+  stroke-width: 1;
   stroke-linecap: round;
 }
 
-.ms-sheen {
-  mix-blend-mode: soft-light;
-  pointer-events: none;
-}
-
-.ms-z {
+.ms-zg path {
   fill: #fff;
 }
 
-.ms-z-planned {
-  fill: #fff;
-  opacity: 0.2;
+.ms-zg-planned {
+  opacity: 0.16;
 }
 
-.ms-z-selected {
+.ms-zg-done {
+  opacity: 0.28;
+}
+
+.ms-zg-done path {
+  fill: #000;
+}
+
+.ms-zg-selected path,
+.ms-zg-heat path,
+.ms-zg-current path {
   fill: var(--ms-gold);
+}
+
+.ms-zg-selected {
   opacity: 0.85;
 }
 
-.ms-z-done {
-  fill: #000;
-  opacity: 0.22;
-}
-
-.ms-z-heat {
-  fill: var(--ms-gold);
-}
-
-.ms-z-current {
-  fill: var(--ms-gold);
-  opacity: 1;
+.ms-zg-current {
   animation: ms-breathe 2.4s ease-in-out infinite;
 }
 
 .ms-aura path {
   fill: var(--ms-gold);
-  opacity: 0.7;
+  opacity: 0.75;
+}
+
+.ms-aura {
   animation: ms-breathe 2.4s ease-in-out infinite;
 }
 
 @keyframes ms-breathe {
   50% {
-    opacity: 0.45;
+    opacity: 0.55;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ms-z-current,
-  .ms-aura path {
+  .ms-zg-current,
+  .ms-aura {
     animation: none;
   }
 }
@@ -2018,15 +2027,6 @@ body:has(.ms-app) .topbar {
   margin: 1.2rem -0.5rem 0;
 }
 
-.ms-stage::before {
-  content: "";
-  position: absolute;
-  inset: auto 10% 6% 10%;
-  height: 30%;
-  background: radial-gradient(50% 50% at 50% 100%, rgb(255 207 112 / 0.12), transparent);
-  pointer-events: none;
-}
-
 .ms-person {
   background: none;
   border: 0;
@@ -2039,7 +2039,7 @@ body:has(.ms-app) .topbar {
 }
 
 .ms-person .ms-body {
-  max-height: 38vh;
+  max-height: 34vh;
   width: auto;
   max-width: 100%;
 }
@@ -2065,6 +2065,14 @@ body:has(.ms-app) .topbar {
   --glow: var(--ms-f);
 }
 
+.ms-person-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.2rem;
+}
+
 .ms-person-name {
   font-family: var(--ms-serif);
   font-size: 1.15rem;
@@ -2088,6 +2096,7 @@ body:has(.ms-app) .topbar {
 }
 
 .ms-chips {
+  margin-top: 0.4rem !important;
   display: flex;
   gap: 0.4rem;
   overflow-x: auto;
@@ -2240,13 +2249,14 @@ body:has(.ms-app) .topbar {
 }
 
 .ms-nav button {
+  white-space: nowrap;
   border: 0;
   background: transparent;
   color: var(--ms-dim) !important;
   border-radius: 99px;
   min-height: 46px;
-  min-width: 64px;
-  padding: 0.3rem 0.8rem;
+  min-width: 70px;
+  padding: 0.3rem 0.7rem;
   display: flex;
   flex-direction: column;
   align-items: center;
