@@ -61,7 +61,8 @@ Daniel og Sofie masserer hinanden: **tirsdag masseres Daniel, torsdag Sofie**.
 - **Grænser**: højst 10 min pr. sted pr. gang, skuldrene højst 15. Over 10 min deles skuldrene i **2 sæt** — sæt 2 kommer lige før nakken.
 - **Sider**: steder med to sider (fødder, lægge, lår, baller, over-/underarme, hænder) deles i to: først højre, så venstre. Kroppen viser, hvilken side der er i gang.
 - **Timeren** (fuld skærm) **går selv videre**, når tiden for et sted er gået — man behøver ikke røre telefonen. Serveren gør det også, hvis ingen telefon er tændt (`settle()` i `core.ts`, kaldes ved hver forespørgsel). "+1" giver ekstra tid (op til grænsen) og tæller i regnskabet.
-- **Talte kommandoer** via telefonens danske stemme (`app/massage/voice.ts`): "Vi starter med højre fod i halvandet minut", "Skift til venstre fod i halvandet minut", "Nu nakken i 6 minutter", "Skuldrene igen, andet sæt …", "Færdig". Kun den telefon, der trykkede Start (eller slog 🔊 til), taler.
+- **Stemme**: under Ønsker vælges stemmen pr. telefon. Er Azure sat op, bruges Microsofts naturlige stemmer Christel eller Jeppe (`lib/massage-tts.ts`, `/api/massage/tal`; hver sætning hentes én gang og gemmes i Redis). Ellers vælges telefonens bedste danske stemme automatisk (premium > forbedret > standard).
+- **Talte kommandoer** (`app/massage/voice.ts`): "Vi starter med højre fod i halvandet minut", "Skift til venstre fod i halvandet minut", "Nu nakken i 6 minutter", "Skuldrene igen, andet sæt …", "Færdig". Kun den telefon, der trykkede Start (eller slog 🔊 til), taler.
 - **Fælles på begge telefoner**: massagen gemmes på serveren (`massage:active`) med serverens tidsstempler, og telefonerne henter hvert 2. sekund (ellers hvert 10.). Tryk sender den tilstand, telefonen så (`rev`), så to samtidige tryk ikke springer et sted over.
 - **Ønsker**: hver skriver sit eget (tryk på kroppen eller skydere, tryk, note). Ønsket bruges som plan, når man selv skal masseres, og vises for den anden.
 - **Regnskab**: al faktisk givet tid lægges sammen (tovtrækning). Skylder man, lægges tiden oveni næste gang (højst 30 min og aldrig over grænsen for et sted — resten venter). Varmekort på kroppene og tidslinje over tidligere massager.
@@ -85,6 +86,7 @@ Logikken ligger i `lib/massage/core.ts` (tests i `core.test.ts`), data i `lib/ma
 | `MINSTROEM_ADDRESS_ID` | Valgfri, hvis kontoen har flere adresser. |
 | `SUNMATE_API_TOKEN` | SunMate → Integrations → Manage API Tokens (rettigheder: `assets:read`, `live_dashboard:read`). |
 | `SUNMATE_ASSET_ID` | Valgfri. Ellers bruges den første inverter. |
+| `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` | Valgfri. Naturlig dansk stemme i massage-appen. Opret en *Speech*-ressource i Azure-portalen, og kopiér nøgle og region (fx `westeurope`). |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Sættes automatisk, når Upstash for Redis forbindes under Vercel → Storage. |
 
 GitHub-secret (Settings → Secrets and variables → Actions): `DISPOS_PASSWORD`, så indsamlingen kan logge ind.

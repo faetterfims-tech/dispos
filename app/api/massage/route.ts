@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { storeConfigured } from "@/lib/store";
+import { ttsConfigured } from "@/lib/massage-tts";
 import { cleanName } from "@/lib/traening/invite-core";
 import {
   clearActive,
@@ -45,6 +46,8 @@ async function snapshot(me: Me) {
     now: Date.now(),
     me,
     names: { owner: "Daniel", partner: partner?.name ?? "Sofie" },
+    /** Naturlig stemme (Azure) er sat op */
+    tts: ttsConfigured(),
     partner: me.person === "owner" ? { exists: !!partner, linked: !!partner?.tokenHash, lastSeen: partner?.lastSeen ?? null } : null,
     active,
     sessions,

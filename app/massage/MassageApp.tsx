@@ -46,6 +46,7 @@ interface Snapshot {
   now: number;
   me: { person: Person; name: string };
   names: Record<Person, string>;
+  tts?: boolean;
   partner: { exists: boolean; linked: boolean; lastSeen: string | null } | null;
   active: Active | null;
   sessions: Session[];
@@ -132,7 +133,7 @@ export default function MassageApp() {
 
   const active = snap?.active ?? null;
   const isActive = !!active;
-  const voice = useVoice();
+  const voice = useVoice(!!snap?.tts);
 
   // Massagen er slut (også hvis serveren selv afsluttede den): sig det højt.
   const lastActive = useRef<string | null>(null);
@@ -193,7 +194,7 @@ export default function MassageApp() {
               goWish={() => setTab("onsker")}
             />
           )}
-          {tab === "onsker" && <Wishes snap={snap} busy={busy} post={post} />}
+          {tab === "onsker" && <Wishes snap={snap} busy={busy} post={post} voice={voice} />}
           {tab === "regnskab" && <Score snap={snap} busy={busy} post={post} />}
           {tab === "del" && snap.me.person === "owner" && <Share snap={snap} busy={busy} post={post} />}
         </div>
@@ -526,7 +527,7 @@ function Running({ a, now, names, busy, post, load, voice }: { a: Active; now: n
 
 /* ---------- Ønsker ---------- */
 
-function Wishes({ snap, busy, post }: { snap: Snapshot; busy: boolean; post: Post }) {
+function Wishes({ snap, busy, post, voice }: { snap: Snapshot; busy: boolean; post: Post; voice: Voice }) {
   const { me, names, wishes } = snap;
   const mine = wishes[me.person];
   const [draft, setDraft] = useState<Wish>(() => mine ?? defaultWish());
@@ -647,7 +648,43 @@ function Wishes({ snap, busy, post }: { snap: Snapshot; busy: boolean; post: Pos
           <p className="ms-sub">Intet ønske endnu — standardplanen bruges.</p>
         )}
       </div>
+
+      <VoicePicker voice={voice} tts={!!snap.tts} owner={me.person === "owner"} />
     </>
+  );
+}
+
+/** Valg af stemme på denne telefon (gemmes på telefonen). */
+function VoicePicker({ voice, tts, owner }: { voice: Voice; tts: boolean; owner: boolean }) {
+  const sample = "Skift til venstre fod i halvandet minut.";
+  return (
+    <div className="ms-panel">
+      <div className="ms-eyebrow">Stemme på denne telefon</div>
+      <p className="ms-sub">Den telefon, der starter massagen, siger kommandoerne højt. Tryk ▶ for at høre en prøve.</p>
+      {voice.options.length === 0 && <p className="ms-sub">Telefonen har ingen dansk stemme — der bippes i stedet.</p>}
+      <ul className="ms-voices">
+        {voice.options.map((o) => (
+          <li key={o.id}>
+            <button className="ms-voice" aria-pressed={voice.choice === o.id} onClick={() => voice.choose(o.id)}>
+              <i aria-hidden>{voice.choice === o.id ? "✓" : ""}</i>
+              <span>
+                <b>{o.label}</b>
+                <small>{o.hint}</small>
+              </span>
+            </button>
+            <button className="ms-iconbtn" onClick={() => voice.test(o.id, sample)} aria-label={`Prøv ${o.label}`}>
+              ▶
+            </button>
+          </li>
+        ))}
+      </ul>
+      {!tts && (
+        <p className="ms-sub">
+          Mere naturlig stemme: på iPhone kan du hente en forbedret dansk stemme under Indstillinger → Tilgængelighed → Oplæst indhold → Stemmer → Dansk.
+          {owner && " Eller slå Microsofts naturlige stemmer (Christel og Jeppe) til i dispos — se README."}
+        </p>
+      )}
+    </div>
   );
 }
 
