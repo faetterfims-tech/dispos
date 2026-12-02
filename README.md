@@ -19,7 +19,8 @@ Regner time for time ud, hvad solceller og batteri faktisk sparer, ved at sammen
 Husforbrug pr. time = købt + sol + afladet − solgt − opladet.
 
 - **Min Strøm** (måler + priser) hentes på serveren: `lib/minstrom.ts`, `app/api/solceller/route.ts`.
-- **SunMate** (produktion, op/afladning): API'et har kun dagens tidslinje, så den samles løbende. GitHub Actions kalder `/api/sunmate/collect` hvert 20. minut (`.github/workflows/sunmate.yml`), som regner watt om til kWh pr. time og gemmer i Upstash Redis. Historik før indsamlingen kan indlæses som CSV med timetal.
+- **SunMate** (produktion, op/afladning): API'et har kun dagens tidslinje, så den samles løbende. GitHub Actions kalder `/api/sunmate/collect` hvert 20. minut (`.github/workflows/sunmate.yml`), som regner watt om til kWh pr. time og gemmer i Upstash Redis. Historik før indsamlingen indlæses som CSV med timetal på siden og gemmes på serveren via `/api/sunmate/import` (automatisk indsamlede timer overskrives ikke), så filen kun skal indlæses én gang.
+- Siden henter selv data, når den åbnes, og viser den seneste hele dags besparelse øverst. Måleren fra Min Strøm er typisk et døgn bagud.
 - Beregningen er ren TypeScript uden afhængigheder: `lib/solar/engine.ts` med tests i `engine.test.ts`.
 
 ### Træning (`/traening`)

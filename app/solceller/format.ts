@@ -13,3 +13,11 @@ export const fmtMonth = (key: string) => {
   const [y, m] = key.split("-");
   return `${monthNames[Number(m) - 1]} ${y.slice(2)}`;
 };
+
+const weekdays = ["søn", "man", "tir", "ons", "tor", "fre", "lør"];
+/** "2026-12-01" → "tir 1. dec 2026" */
+export const fmtDay = (key: string) => {
+  const [y, m, d] = key.split("-").map(Number);
+  const wd = weekdays[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  return `${wd} ${d}. ${monthNames[m - 1]} ${y}`;
+};

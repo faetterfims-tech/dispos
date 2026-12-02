@@ -6,16 +6,35 @@ import { hgetall, hset, set } from "./store";
 /** Én hash pr. måned: sunmate:2026-10 → { "2026-10-27T10:00:00.000Z": "[pv,opl,afl]" } */
 const monthKey = (m: string) => `sunmate:${m}`;
 
-export async function saveHours(hours: SystemHour[]): Promise<number> {
+/**
+ * Gemmer timer. `onlyMissing` springer timer over, der allerede er gemt (bruges ved
+ * import af historik, så automatisk indsamlede timer ikke overskrives).
+ * `markRun` opdaterer tidspunktet for seneste automatiske indsamling.
+ */
+export async function saveHours(
+  hours: SystemHour[],
+  opts: { onlyMissing?: boolean; markRun?: boolean } = {},
+): Promise<number> {
+  const { onlyMissing = false, markRun = true } = opts;
   const byMonth = new Map<string, Record<string, string>>();
   for (const h of hours) {
     const m = localMonth(h.start);
     if (!byMonth.has(m)) byMonth.set(m, {});
     byMonth.get(m)![h.start] = JSON.stringify([h.pvKWh, h.chargeKWh ?? null, h.dischargeKWh ?? null]);
   }
-  for (const [m, fields] of byMonth) await hset(monthKey(m), fields);
-  await set("sunmate:last-run", new Date().toISOString());
-  return hours.length;
+  let saved = 0;
+  for (const [m, fields] of byMonth) {
+    if (onlyMissing) {
+      const existing = await hgetall(monthKey(m));
+      for (const k of Object.keys(existing)) delete fields[k];
+    }
+    const n = Object.keys(fields).length;
+    if (n === 0) continue;
+    await hset(monthKey(m), fields);
+    saved += n;
+  }
+  if (markRun) await set("sunmate:last-run", new Date().toISOString());
+  return saved;
 }
 
 function monthsBetween(from: Date, to: Date): string[] {
