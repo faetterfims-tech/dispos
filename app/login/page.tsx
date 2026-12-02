@@ -21,6 +21,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         {error && <p className="login-error">Forkert adgangskode. Prøv igen.</p>}
         <button type="submit">Log ind</button>
         <p className="muted">Du bliver husket på denne enhed.</p>
+        {next.startsWith("/massage") && (
+          <p className="muted">
+            <strong>Er du Sofie?</strong> Du skal ikke bruge en kode. Åbn det personlige link, Daniel har sendt dig, igen — gerne i Safari.
+          </p>
+        )}
       </form>
     </div>
   );
