@@ -6,7 +6,7 @@ import { mergeHours, unpackHours, type MeterHour, type PackedHour } from "@/lib/
 import { parseSystemCsv, type CsvParseResult, type SystemHour } from "@/lib/solar/sunmate";
 import { copenhagenToUtc, localDay } from "@/lib/solar/time";
 import SavingsChart from "./SavingsChart";
-import { fmtKr, fmtKWh, fmtMonth, fmtPct, fmtPrice, fmtYears } from "./format";
+import { fmtDay, fmtKr, fmtKWh, fmtMonth, fmtPct, fmtPrice, fmtYears } from "./format";
 
 interface MeterResponse {
   address: { id: string; label: string | null };
@@ -66,6 +66,7 @@ export default function SolarDashboard() {
   const [csvError, setCsvError] = useState<string | null>(null);
   const [view, setView] = useState<"months" | "days">("months");
   const [stored, setStored] = useState<{ configured: boolean; hours: SystemHour[] } | null>(null);
+  const [importStatus, setImportStatus] = useState<string | null>(null);
 
   useEffect(() => {
     const s = load<Settings>(STORAGE.settings);
@@ -78,6 +79,9 @@ export default function SolarDashboard() {
       });
     const sys = load<CsvParseResult & { fileName: string }>(STORAGE.system);
     if (sys) setSystem(sys);
+    // Hent automatisk, så dagens tal er klar, når siden åbnes.
+    fetchMeter({ from: s?.from || "2025-08-01", to: today() }, { persist: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const update = (patch: Partial<Settings>) => {
@@ -86,9 +90,9 @@ export default function SolarDashboard() {
     save(STORAGE.settings, next);
   };
 
-  async function fetchMeter(range?: { from: string; to: string }) {
+  async function fetchMeter(range?: { from: string; to: string }, opts: { persist?: boolean } = {}) {
     const period = range ?? { from: settings.from, to: settings.to };
-    if (range) update(range);
+    if (range && opts.persist !== false) update(range);
     setLoading(true);
     setError(null);
     try {
@@ -124,8 +128,37 @@ export default function SolarDashboard() {
       const withName = { ...parsed, fileName: file.name };
       setSystem(withName);
       save(STORAGE.system, withName);
+      await uploadHours(parsed.hours);
     } catch (e) {
       setCsvError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** Gemmer CSV-timerne på serveren, så historikken ikke kun ligger i denne browser. */
+  async function uploadHours(hours: SystemHour[]) {
+    if (hours.length === 0) return;
+    setImportStatus("Gemmer på serveren …");
+    try {
+      let saved = 0;
+      // I bidder, så ingen enkelt forespørgsel bliver for stor.
+      for (let i = 0; i < hours.length; i += 2000) {
+        const res = await fetch("/api/sunmate/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hours: hours.slice(i, i + 2000) }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || !body.ok) throw new Error(body.error ?? `Fejl ${res.status}`);
+        saved += body.saved ?? 0;
+      }
+      setImportStatus(
+        saved > 0
+          ? `Gemt på serveren: ${saved.toLocaleString("da-DK")} nye timer. Filen skal ikke indlæses igen.`
+          : "Alle timer i filen var allerede gemt på serveren.",
+      );
+      await fetchMeter(undefined, { persist: false });
+    } catch (e) {
+      setImportStatus(`Kunne ikke gemme på serveren: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
@@ -156,6 +189,8 @@ export default function SolarDashboard() {
   }, [meter, systemHours]);
 
   const coveredDays = result ? new Set(result.days.map((d) => d.key)).size : 0;
+  // Seneste dag med (næsten) alle timer — måleren kommer typisk et døgn bagud.
+  const latestDay = result ? [...result.days].reverse().find((d) => d.hours >= 20) ?? null : null;
   const investment = (Number(settings.solarInvestment) || 0) + (Number(settings.batteryInvestment) || 0);
   const t = result?.total;
 
@@ -236,8 +271,8 @@ export default function SolarDashboard() {
         ) : (
           <>
             <p className="muted">
-              Indtil SunMate-API&apos;et er koblet på, kan anlægsdata indlæses som CSV med kolonner for tid,
-              produktion, opladning og afladning (kWh eller Wh pr. interval). Filen bliver i din browser.
+              Historik kan indlæses som CSV med kolonner for tid, produktion, opladning og afladning (kWh eller
+              Wh pr. interval). Timerne gemmes på serveren, så filen kun skal indlæses én gang.
             </p>
             <label className="button" style={{ display: "inline-flex", alignItems: "center", width: "fit-content" }}>
               Vælg CSV-fil
@@ -245,6 +280,7 @@ export default function SolarDashboard() {
             </label>
           </>
         )}
+        {importStatus && <p className="small">{importStatus}</p>}
         {csvError && <p className="notice error">{csvError}</p>}
       </section>
 
@@ -253,6 +289,17 @@ export default function SolarDashboard() {
           {result.hasSystemData ? (
             <section className="card stack">
               <h2>Besparelse</h2>
+              {latestDay && (
+                <>
+                  <p className="small">Seneste hele dag: {fmtDay(latestDay.key)}</p>
+                  <div className="kpis">
+                    <Kpi label="Sparet" value={fmtKr(latestDay.totalSaving)} />
+                    <Kpi label="Heraf sol" value={fmtKr(latestDay.solarSaving)} color="var(--series-1)" />
+                    <Kpi label="Heraf batteri" value={fmtKr(latestDay.batterySaving)} color="var(--series-2)" />
+                  </div>
+                  <p className="small">Hele perioden:</p>
+                </>
+              )}
               <div className="kpis">
                 <Kpi label="Sparet i alt" value={fmtKr(t.totalSaving)} />
                 <Kpi label="Heraf sol" value={fmtKr(t.solarSaving)} color="var(--series-1)" />
