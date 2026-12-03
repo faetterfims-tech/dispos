@@ -2395,6 +2395,26 @@ body:has(.ms-app) .topbar {
   filter: drop-shadow(0 0 6px rgb(255 207 112 / 0.6));
 }
 
+.ms-ring.prep .fg {
+  stroke: #8fd3ff;
+  filter: drop-shadow(0 0 6px rgb(143 211 255 / 0.6));
+}
+
+.ms-ring.prep .ms-ring-time {
+  color: #8fd3ff;
+}
+
+.ms-prep {
+  display: block;
+  color: #8fd3ff;
+  margin-bottom: 0.2rem;
+}
+
+.ms-ctl-go {
+  background: rgb(143 211 255 / 0.18);
+  border-color: #8fd3ff;
+}
+
 .ms-ring.over .fg {
   stroke: var(--ms-gold-2);
 }

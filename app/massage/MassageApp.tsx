@@ -20,6 +20,9 @@ import {
   stepMax,
   cue,
   FINISH_CUE,
+  START_CUE,
+  PREP_SEC,
+  prepLeft,
   SHOULDER_SPLIT_MIN,
   totalElapsed,
   wishMinutes,
@@ -369,6 +372,8 @@ function Running({ a, now, names, busy, post, load, voice }: { a: Active; now: n
   const last = a.index === a.plan.length - 1;
   const sides = sideAt(cur.zone, el, cur.sec);
   const capSec = stepMax(cur);
+  const prep = prepLeft(a, now);
+  const inPrep = prep > 0;
 
   // Tiden er gået: hent straks, så serveren går videre til næste sted (den gør det også selv).
   const asked = useRef<string | null>(null);
@@ -389,6 +394,17 @@ function Running({ a, now, names, busy, post, load, voice }: { a: Active; now: n
     speak(cue(cur, sides?.side ?? null, "start", a.index === 0));
     navigator.vibrate?.(200);
   }, [key, paused]);
+
+  // "Start." når klar-tiden er gået, og stedet begynder.
+  const started = useRef<string | null>(null);
+  useEffect(() => {
+    if (inPrep || paused || started.current === key) return;
+    started.current = key;
+    if (zoneElapsed(a, now) > 5) return; // åbnet midt i
+    beep(880, 220, 0.3);
+    speak(START_CUE);
+    navigator.vibrate?.(150);
+  }, [key, inPrep, paused]);
 
   // ... og når det er tid til at skifte side.
   const switched = useRef<string | null>(null);
@@ -426,7 +442,7 @@ function Running({ a, now, names, busy, post, load, voice }: { a: Active; now: n
 
   const R = 54;
   const C = 2 * Math.PI * R;
-  const frac = Math.min(1, el / cur.sec);
+  const frac = inPrep ? (PREP_SEC - prep) / PREP_SEC : Math.min(1, el / cur.sec);
 
   return (
     <div className={`ms-run ${SEX[a.receiver]}`} role="dialog" aria-label="Massage i gang">
@@ -465,6 +481,7 @@ function Running({ a, now, names, busy, post, load, voice }: { a: Active; now: n
         <div className="ms-run-headtext">
           <div className="ms-eyebrow">
             {a.index + 1} af {a.plan.length}
+            {inPrep ? " · gør klar" : ""}
             {paused ? " · pause" : ""}
           </div>
           <div className="ms-run-zone">{zoneName(cur.zone)}</div>
@@ -475,14 +492,14 @@ function Running({ a, now, names, busy, post, load, voice }: { a: Active; now: n
             ))}
           </div>
         </div>
-        <div className="ms-ring">
+        <div className={`ms-ring ${inPrep ? "prep" : ""}`}>
           <svg viewBox="0 0 128 128">
             <circle className="bg" cx="64" cy="64" r={R} />
             <circle className="fg" cx="64" cy="64" r={R} strokeDasharray={C} strokeDashoffset={C * (1 - frac)} />
           </svg>
           <div className="ms-ring-in">
-            <div className="ms-ring-time">{clock(left)}</div>
-            <div className="ms-ring-cap">af {clock(cur.sec)}</div>
+            <div className="ms-ring-time">{inPrep ? clock(prep) : clock(left)}</div>
+            <div className="ms-ring-cap">{inPrep ? "olie på" : `af ${clock(cur.sec)}`}</div>
           </div>
         </div>
       </div>
@@ -499,7 +516,10 @@ function Running({ a, now, names, busy, post, load, voice }: { a: Active; now: n
         <Body sex={SEX[a.receiver]} states={states} side={sides?.side ?? null} />
       </div>
 
-      <p className="ms-tip">{ZONES.find((z) => z.id === cur.zone)?.tip}</p>
+      <p className="ms-tip">
+        {inPrep && <b className="ms-prep">Gør klar — kom olie på. Starter om {prep} s. </b>}
+        {ZONES.find((z) => z.id === cur.zone)?.tip}
+      </p>
       {(a.note || a.pressure !== "mellem") && (
         <p className="ms-wishline">
           {PRESSURE_ICON[a.pressure]} {pressureName(a.pressure)} tryk{a.note ? ` · “${a.note}”` : ""}
@@ -510,9 +530,15 @@ function Running({ a, now, names, busy, post, load, voice }: { a: Active; now: n
         <button className="ms-ctl" disabled={busy || cur.sec <= 60} onClick={() => act("shorten")} aria-label="Et minut mindre">
           −1′
         </button>
-        <button className="ms-ctl ms-ctl-main" disabled={busy} onClick={() => act(paused ? "resume" : "pause")} aria-label={paused ? "Fortsæt" : "Pause"}>
-          {paused ? "▶" : "❚❚"}
-        </button>
+        {inPrep && !paused ? (
+          <button className="ms-ctl ms-ctl-main ms-ctl-go" disabled={busy} onClick={() => act("skipPrep")} aria-label="Start nu">
+            ▶
+          </button>
+        ) : (
+          <button className="ms-ctl ms-ctl-main" disabled={busy} onClick={() => act(paused ? "resume" : "pause")} aria-label={paused ? "Fortsæt" : "Pause"}>
+            {paused ? "▶" : "❚❚"}
+          </button>
+        )}
         <button className="ms-ctl" disabled={busy || cur.sec >= capSec} onClick={() => act("extend")} aria-label="Et minut mere">
           +1′
         </button>

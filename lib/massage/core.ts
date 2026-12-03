@@ -219,6 +219,9 @@ export function buildPlan(wish: Wish | null, owedSec: number): { plan: PlanZone[
   return { plan: splitShoulders(plan), extraSec: given * 60 };
 }
 
+/** Sekunder til at gøre klar (olie på) før første sted og mellem hvert sted. */
+export const PREP_SEC = 10;
+
 export function startActive(opts: { id: string; receiver: Person; wish: Wish | null; owedSec: number; now: number }): Active {
   const { plan, extraSec } = buildPlan(opts.wish, opts.owedSec);
   const w = opts.wish ?? defaultWish();
@@ -232,7 +235,7 @@ export function startActive(opts: { id: string; receiver: Person; wish: Wish | n
     note: w.note,
     startedAt: opts.now,
     index: 0,
-    segStart: opts.now,
+    segStart: opts.now + PREP_SEC * 1000, // 10 s til at gøre klar
     pausedAt: null,
     done: [],
     rev: 1,
@@ -242,6 +245,9 @@ export function startActive(opts: { id: string; receiver: Person; wish: Wish | n
 /** Sekunder brugt på nuværende trin. */
 export const zoneElapsed = (a: Active, now: number) => Math.max(0, Math.floor(((a.pausedAt ?? now) - a.segStart) / 1000));
 
+/** Sekunder tilbage af "gør klar"-pausen før nuværende sted (0 når stedet er i gang). */
+export const prepLeft = (a: Active, now: number) => Math.max(0, Math.ceil((a.segStart - (a.pausedAt ?? now)) / 1000));
+
 /** Faktisk tid i alt indtil nu. */
 export const totalElapsed = (a: Active, now: number) =>
   a.done.reduce((s, d) => s + (d?.sec ?? 0), 0) + (a.index < a.plan.length ? Math.min(zoneElapsed(a, now), a.plan[a.index].sec) : 0);
@@ -249,12 +255,13 @@ export const totalElapsed = (a: Active, now: number) =>
 /** Planlagt tid, der er tilbage (resten af nuværende trin + kommende trin). */
 export function remainingPlanned(a: Active, now: number): number {
   if (a.index >= a.plan.length) return 0;
-  const cur = Math.max(0, a.plan[a.index].sec - zoneElapsed(a, now));
-  return cur + a.plan.slice(a.index + 1).reduce((s, p) => s + p.sec, 0);
+  const cur = Math.max(0, a.plan[a.index].sec - zoneElapsed(a, now)) + prepLeft(a, now);
+  const rest = a.plan.slice(a.index + 1);
+  return cur + rest.reduce((s, p) => s + p.sec + PREP_SEC, 0);
 }
 
-export type Action = "next" | "pause" | "resume" | "extend" | "shorten" | "finish" | "cancel";
-export const isAction = (v: unknown): v is Action => typeof v === "string" && ["next", "pause", "resume", "extend", "shorten", "finish", "cancel"].includes(v);
+export type Action = "next" | "pause" | "resume" | "extend" | "shorten" | "finish" | "cancel" | "skipPrep";
+export const isAction = (v: unknown): v is Action => typeof v === "string" && ["next", "pause", "resume", "extend", "shorten", "finish", "cancel", "skipPrep"].includes(v);
 
 /** Under så mange sekunder tæller et trin ikke med, når man afslutter. */
 const MIN_COUNTED_SEC = 5;
@@ -295,6 +302,12 @@ export function applyAction(a: Active, action: Action, now: number, date: string
   switch (action) {
     case "cancel":
       return { active: null, session: null };
+    case "skipPrep": {
+      // Start stedet med det samme i stedet for at vente på "gør klar"-pausen.
+      const at = a.pausedAt ?? now;
+      if (a.segStart <= at) return { active: a, session: null };
+      return { active: bump({ ...a, segStart: at }), session: null };
+    }
     case "pause":
       if (a.pausedAt !== null) return { active: a, session: null };
       return { active: bump({ ...a, pausedAt: now }), session: null };
@@ -307,7 +320,7 @@ export function applyAction(a: Active, action: Action, now: number, date: string
       return { active: bump({ ...a, plan }), session: null };
     }
     case "next": {
-      const n = closeStep(a, zoneElapsed(a, now), now);
+      const n = closeStep(a, zoneElapsed(a, now), now + PREP_SEC * 1000);
       if (n.index >= n.plan.length) return finished(n, date);
       return { active: bump(n), session: null };
     }
@@ -327,7 +340,7 @@ export function settle(a: Active, now: number, date: string): { active: Active |
   let changed = false;
   while (cur.pausedAt === null && cur.index < cur.plan.length && now - cur.segStart >= cur.plan[cur.index].sec * 1000) {
     const step = cur.plan[cur.index].sec;
-    cur = closeStep(cur, step, cur.segStart + step * 1000);
+    cur = closeStep(cur, step, cur.segStart + step * 1000 + PREP_SEC * 1000);
     changed = true;
   }
   if (!changed) return { active: a, session: null, changed: false };
@@ -359,14 +372,15 @@ export function cue(p: PlanZone, side: Side | null, kind: "start" | "switch", fi
   if (side && SIDE_NOUN[p.zone]) {
     const s = side === "hoejre" ? "højre" : "venstre";
     if (kind === "switch") return `Skift til ${s} ${SIDE_NOUN[p.zone]} i ${spokenDuration(half)}.`;
-    return first ? `Vi starter med ${s} ${SIDE_NOUN[p.zone]} i ${spokenDuration(half)}.` : `${s === "højre" ? "Højre" : "Venstre"} ${SIDE_NOUN[p.zone]} i ${spokenDuration(half)}.`;
+    return `${first ? "Vi starter med" : "Næste:"} ${s} ${SIDE_NOUN[p.zone]} i ${spokenDuration(half)}.`;
   }
   const name = DEF_NOUN[p.zone] ?? zoneName(p.zone).toLowerCase();
   if (p.set) return `${p.set === 1 ? "Skuldrene, første sæt," : "Skuldrene igen, andet sæt,"} i ${spokenDuration(p.sec)}.`;
-  return `${first ? "Vi starter med" : "Nu"} ${name} i ${spokenDuration(p.sec)}.`;
+  return `${first ? "Vi starter med" : "Næste:"} ${name} i ${spokenDuration(p.sec)}.`;
 }
 
 export const FINISH_CUE = "Færdig. Massagen er slut.";
+export const START_CUE = "Start.";
 
 /* ---------- Skema ---------- */
 
