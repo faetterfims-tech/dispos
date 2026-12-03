@@ -9,6 +9,8 @@ import {
   ledger,
   nextMassage,
   owed,
+  prepLeft,
+  PREP_SEC,
   receiverOn,
   remainingPlanned,
   sanitizeWish,
@@ -79,21 +81,25 @@ test("timeren går selv videre, når tiden er gået — også uden at nogen tryk
   const w = sanitizeWish({ zones: [{ zone: "ryg", min: 2 }, { zone: "nakke", min: 3 }], pressure: "blid", note: "" })!;
   let a = startActive({ id: "x", receiver: "partner", wish: w, owedSec: 0, now: T0 });
   assert.equal(a.giver, "owner");
-  assert.equal(remainingPlanned(a, T0), 300);
+  assert.equal(remainingPlanned(a, T0), 300 + 2 * PREP_SEC); // 10 s klar før hvert sted
 
-  // Pause i 60 s tæller ikke.
+  // Pause i 60 s tæller ikke. (Ryggen starter efter 10 s klar-tid.)
   a = applyAction(a, "pause", T0 + sec(30), "d").active!;
   assert.equal(settle(a, T0 + sec(500), "d").changed, false);
   a = applyAction(a, "resume", T0 + sec(90), "d").active!;
-  assert.equal(zoneElapsed(a, T0 + sec(100)), 40);
+  assert.equal(zoneElapsed(a, T0 + sec(100)), 30);
 
-  // Ryggen slutter ved 180 s (120 + 60 pause). Ved 200 s er vi 20 s inde i nakken.
-  const r = settle(a, T0 + sec(200), "d");
+  // Ryggen slutter ved 190 s, så 10 s klar-tid, og nakken starter ved 200 s.
+  const gap = settle(a, T0 + sec(195), "d").active!;
+  assert.equal(gap.index, 1);
+  assert.equal(prepLeft(gap, T0 + sec(195)), 5);
+  assert.equal(zoneElapsed(gap, T0 + sec(195)), 0);
+  const r = settle(a, T0 + sec(220), "d");
   assert.ok(r.changed && r.active);
   assert.equal(r.active!.index, 1);
   assert.equal(r.active!.done[0].sec, 120);
-  assert.equal(zoneElapsed(r.active!, T0 + sec(200)), 20);
-  assert.equal(totalElapsed(r.active!, T0 + sec(200)), 140);
+  assert.equal(zoneElapsed(r.active!, T0 + sec(220)), 20);
+  assert.equal(totalElapsed(r.active!, T0 + sec(220)), 140);
 
   // Hele massagen forbi: gemmes automatisk.
   const end = settle(a, T0 + sec(2000), "2026-12-03");
@@ -116,10 +122,11 @@ test("+1 giver ekstra tid (op til grænsen), og det tæller i regnskabet", () =>
 
 test("Videre og Afslut: en tom massage gemmes ikke", () => {
   let a = startActive({ id: "y", receiver: "owner", wish: null, owedSec: 0, now: T0 });
-  a = applyAction(a, "next", T0 + sec(100), "d").active!;
-  assert.equal(a.done[0].sec, 100);
-  const r = applyAction(a, "finish", T0 + sec(103), "d");
-  assert.equal(r.session!.sec, 100);
+  a = applyAction(a, "next", T0 + sec(100), "d").active!; // 10 s klar + 90 s
+  assert.equal(a.done[0].sec, 90);
+  assert.equal(prepLeft(a, T0 + sec(100)), 10); // klar-tid før næste sted
+  const r = applyAction(a, "finish", T0 + sec(113), "d"); // 3 s tæller ikke
+  assert.equal(r.session!.sec, 90);
   const empty = startActive({ id: "z", receiver: "owner", wish: null, owedSec: 0, now: T0 });
   assert.equal(applyAction(empty, "finish", T0 + sec(2), "d").session, null);
   assert.deepEqual(applyAction(empty, "cancel", T0, "d"), { active: null, session: null });
@@ -143,8 +150,8 @@ test("talte kommandoer", () => {
   assert.equal(spokenDuration(30), "et halvt minut");
   assert.equal(cue({ zone: "fodder", sec: 180 }, "hoejre", "start", true), "Vi starter med højre fod i halvandet minut.");
   assert.equal(cue({ zone: "fodder", sec: 180 }, "venstre", "switch"), "Skift til venstre fod i halvandet minut.");
-  assert.equal(cue({ zone: "nakke", sec: 360 }, null, "start"), "Nu nakken i 6 minutter.");
-  assert.equal(cue({ zone: "laegge", sec: 120 }, "hoejre", "start"), "Højre læg i et minut.");
+  assert.equal(cue({ zone: "nakke", sec: 360 }, null, "start"), "Næste: nakken i 6 minutter.");
+  assert.equal(cue({ zone: "laegge", sec: 120 }, "hoejre", "start"), "Næste: højre læg i et minut.");
   assert.equal(cue({ zone: "skuldre", sec: 450, set: 2 }, null, "start"), "Skuldrene igen, andet sæt, i 7 og et halvt minut.");
 });
 
@@ -161,4 +168,18 @@ test("ur-format", () => {
   assert.equal(clock(75), "1:15");
   assert.equal(clock(3725), "1:02:05");
   assert.equal(clock(-3), "0:00");
+});
+
+test("10 s til at gøre klar ved start og mellem steder — kan springes over", () => {
+  let a = startActive({ id: "p", receiver: "owner", wish: null, owedSec: 0, now: T0 });
+  assert.equal(prepLeft(a, T0), 10);
+  assert.equal(zoneElapsed(a, T0 + sec(5)), 0);
+  a = applyAction(a, "skipPrep", T0 + sec(4), "d").active!;
+  assert.equal(prepLeft(a, T0 + sec(4)), 0);
+  assert.equal(zoneElapsed(a, T0 + sec(14)), 10);
+  // Pause under klar-tid forlænger den
+  let b = startActive({ id: "q", receiver: "owner", wish: null, owedSec: 0, now: T0 });
+  b = applyAction(b, "pause", T0 + sec(3), "d").active!;
+  b = applyAction(b, "resume", T0 + sec(60), "d").active!;
+  assert.equal(prepLeft(b, T0 + sec(60)), 7);
 });
