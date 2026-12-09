@@ -23,7 +23,8 @@ import {
   START_CUE,
   PREP_SEC,
   prepLeft,
-  SHOULDER_SPLIT_MIN,
+  SPLIT_MIN,
+  TOTAL_MAX_MIN,
   totalElapsed,
   wishMinutes,
   zoneElapsed,
@@ -372,6 +373,8 @@ function Running({ a, now, names, busy, post, load, voice }: { a: Active; now: n
   const last = a.index === a.plan.length - 1;
   const sides = sideAt(cur.zone, el, cur.sec);
   const capSec = stepMax(cur);
+  const planTotal = a.plan.reduce((s, p) => s + p.sec, 0);
+  const atTotalMax = planTotal + 60 > TOTAL_MAX_MIN * 60; // højst 45 min i alt
   const prep = prepLeft(a, now);
   const inPrep = prep > 0;
 
@@ -485,7 +488,7 @@ function Running({ a, now, names, busy, post, load, voice }: { a: Active; now: n
             {paused ? " · pause" : ""}
           </div>
           <div className="ms-run-zone">{zoneName(cur.zone)}</div>
-          {cur.set && <div className="ms-set">Sæt {cur.set} af 2</div>}
+          {cur.set && <div className="ms-set">Omgang {cur.set} af 2</div>}
           <div className="ms-dots" aria-hidden>
             {a.plan.map((p, i) => (
               <i key={i} className={i < a.index ? "done" : i === a.index ? "cur" : ""} />
@@ -539,13 +542,13 @@ function Running({ a, now, names, busy, post, load, voice }: { a: Active; now: n
             {paused ? "▶" : "❚❚"}
           </button>
         )}
-        <button className="ms-ctl" disabled={busy || cur.sec >= capSec} onClick={() => act("extend")} aria-label="Et minut mere">
+        <button className="ms-ctl" disabled={busy || cur.sec >= capSec || atTotalMax} onClick={() => act("extend")} aria-label="Et minut mere">
           +1′
         </button>
       </div>
 
       <button className="ms-next" disabled={busy} onClick={() => act("next")}>
-        {last ? "Færdig ✓" : `Videre nu: ${zoneName(a.plan[a.index + 1].zone).toLowerCase()}${a.plan[a.index + 1].set === 2 ? " (sæt 2)" : ""} →`}
+        {last ? "Færdig ✓" : `Videre nu: ${zoneName(a.plan[a.index + 1].zone).toLowerCase()}${a.plan[a.index + 1].set === 2 ? " (omgang 2)" : ""} →`}
       </button>
     </div>
   );
@@ -569,10 +572,17 @@ function Wishes({ snap, busy, post, voice }: { snap: Snapshot; busy: boolean; po
   const toggle = (z: ZoneId) =>
     change((d) => {
       if (d.zones.some((x) => x.zone === z)) return d.zones.length === 1 ? d : { ...d, zones: d.zones.filter((x) => x.zone !== z) };
-      const zones = [...d.zones, { zone: z, min: ZONES.find((x) => x.id === z)!.min }];
+      const free = TOTAL_MAX_MIN - wishMinutes(d);
+      if (free < MIN_ZONE_MIN) return d; // 45 min er fyldt
+      const zones = [...d.zones, { zone: z, min: Math.min(ZONES.find((x) => x.id === z)!.min, free) }];
       return { ...d, zones: ZONES.filter((x) => zones.some((y) => y.zone === x.id)).map((x) => zones.find((y) => y.zone === x.id)!) };
     });
-  const setMin = (z: ZoneId, min: number) => change((d) => ({ ...d, zones: d.zones.map((x) => (x.zone === z ? { ...x, min } : x)) }));
+  const setMin = (z: ZoneId, min: number) =>
+    change((d) => {
+      const others = wishMinutes(d) - (d.zones.find((x) => x.zone === z)?.min ?? 0);
+      const v = Math.max(MIN_ZONE_MIN, Math.min(min, zoneMax(z), TOTAL_MAX_MIN - others));
+      return { ...d, zones: d.zones.map((x) => (x.zone === z ? { ...x, min: v } : x)) };
+    });
 
   const states: Partial<Record<ZoneId, ZoneState>> = {};
   for (const z of draft.zones) states[z.zone] = "selected";
@@ -586,7 +596,10 @@ function Wishes({ snap, busy, post, voice }: { snap: Snapshot; busy: boolean; po
         <h1 className="ms-title">
           Næste gang vil jeg have <em>{wishMinutes(draft)} min</em>
         </h1>
-        <p className="ms-sub">Tryk på kroppen for at vælge steder, og træk i skyderne. {names[partner]} ser det, når massagen starter.</p>
+        <p className="ms-sub">
+          Tryk på kroppen for at vælge steder, og træk i skyderne. Højst {TOTAL_MAX_MIN} min i alt og 15 min pr. sted — over {SPLIT_MIN} min deles stedet i 2 omgange. {names[partner]} ser det, når massagen starter.
+        </p>
+        {wishMinutes(draft) >= TOTAL_MAX_MIN && <p className="ms-full">De {TOTAL_MAX_MIN} min er brugt. Træk lidt fra et sted for at give mere til et andet.</p>}
       </header>
 
       <div className="ms-wish">
@@ -595,7 +608,8 @@ function Wishes({ snap, busy, post, voice }: { snap: Snapshot; busy: boolean; po
           {ZONES.map((z) => {
             const on = has(z.id);
             const min = draft.zones.find((x) => x.zone === z.id)?.min ?? z.min;
-            const max = zoneMax(z.id);
+            // Skyderen kan højst gå til 15 min — og ikke længere, end der er plads til inden for 45 min.
+            const max = Math.max(min, Math.min(zoneMax(z.id), min + TOTAL_MAX_MIN - wishMinutes(draft)));
             const v = Math.min(min, max);
             return (
               <div key={z.id} className="ms-slider">
@@ -606,7 +620,7 @@ function Wishes({ snap, busy, post, voice }: { snap: Snapshot; busy: boolean; po
                   </button>
                   {on && (
                     <span className="ms-slider-val">
-                      {min} min{z.id === "skuldre" && min > SHOULDER_SPLIT_MIN ? ` · 2 sæt à ${(min / 2).toLocaleString("da-DK")}` : ""}
+                      {min} min{min > SPLIT_MIN ? ` · 2 omgange à ${(min / 2).toLocaleString("da-DK")}` : ""}
                     </span>
                   )}
                 </div>
@@ -617,7 +631,7 @@ function Wishes({ snap, busy, post, voice }: { snap: Snapshot; busy: boolean; po
                     min={MIN_ZONE_MIN}
                     max={max}
                     value={v}
-                    style={{ "--p": `${((v - MIN_ZONE_MIN) / (max - MIN_ZONE_MIN)) * 100}%` } as CSSProperties}
+                    style={{ "--p": `${max > MIN_ZONE_MIN ? ((v - MIN_ZONE_MIN) / (max - MIN_ZONE_MIN)) * 100 : 100}%` } as CSSProperties}
                     onChange={(e) => setMin(z.id, Number(e.currentTarget.value))}
                     aria-label={`Minutter på ${z.name}`}
                   />
