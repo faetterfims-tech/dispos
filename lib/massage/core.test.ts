@@ -29,9 +29,9 @@ import {
 const T0 = 1_764_000_000_000;
 const sec = (s: number) => s * 1000;
 
-test("standardplanen er 34 min med alle 11 steder, og nakken har mest tid", () => {
+test("standardplanen er 45 min med alle 11 steder, og nakken har mest tid", () => {
   const w = defaultWish();
-  assert.equal(wishMinutes(w), 34);
+  assert.equal(wishMinutes(w), 45);
   assert.equal(w.zones.length, 11);
   assert.ok(w.zones.some((z) => z.zone === "overarme") && w.zones.some((z) => z.zone === "underarme"));
   const neck = ZONES.find((z) => z.id === "nakke")!;
@@ -47,9 +47,11 @@ test("tirsdag masseres Daniel, torsdag Sofie", () => {
   assert.deepEqual(nextMassage("2026-12-04"), { date: "2026-12-08", receiver: "owner", daysAway: 4 });
 });
 
-test("ønsker renses: ukendte steder fjernes, 1–10 min (skuldre 15), rækkefølge som ZONES", () => {
+test("ønsker renses: ukendte steder fjernes, 1–15 min pr. sted, højst 45 i alt, rækkefølge som ZONES", () => {
   const w = sanitizeWish({ zones: [{ zone: "nakke", min: 45 }, { zone: "fodder", min: 0.2 }, { zone: "hoved", min: 5 }, { zone: "ryg", min: "x" }], pressure: "hård", note: "  olie  " });
-  assert.deepEqual(w, { zones: [{ zone: "fodder", min: 1 }, { zone: "nakke", min: 10 }], pressure: "mellem", note: "olie" });
+  assert.deepEqual(w, { zones: [{ zone: "fodder", min: 1 }, { zone: "nakke", min: 15 }], pressure: "mellem", note: "olie" });
+  const big = sanitizeWish({ zones: [{ zone: "ryg", min: 15 }, { zone: "skuldre", min: 15 }, { zone: "nakke", min: 15 }, { zone: "laar", min: 15 }] })!;
+  assert.equal(wishMinutes(big), 45);
   assert.deepEqual(sanitizeWish({ zones: [{ zone: "skuldre", min: 20 }] })!.zones, [{ zone: "skuldre", min: 15 }]);
   assert.equal(sanitizeWish({ zones: [] }), null);
   assert.equal(sanitizeWish(null), null);
@@ -61,13 +63,15 @@ test("gæld lægges oveni uden at sprænge grænsen, og summen passer", () => {
   assert.equal(extraSec, 7 * 60);
   assert.equal(plan.reduce((s, p) => s + p.sec, 0), (15 + 7) * 60);
   assert.ok(plan.every((p) => p.sec <= zoneMax(p.zone) * 60));
-  // Fuldt: 4 + 4 + 7 min er der plads til, resten venter til næste gang.
-  assert.equal(buildPlan(w, 3 * 3600).extraSec, 15 * 60);
-  // Standardplanen: højst 30 min ekstra pr. gang.
-  assert.equal(buildPlan(defaultWish(), 3 * 3600).extraSec, 30 * 60);
+  // Højst 30 min ekstra pr. gang og aldrig over 45 min i alt eller 15 pr. sted.
+  const full = buildPlan(w, 3 * 3600);
+  assert.equal(full.extraSec, 30 * 60);
+  assert.equal(full.plan.reduce((s, p) => s + p.sec, 0), 45 * 60);
+  // Standardplanen fylder allerede de 45 min: gælden venter til næste gang.
+  assert.equal(buildPlan(defaultWish(), 3 * 3600).extraSec, 0);
 });
 
-test("skuldre over 10 min deles i to sæt — sæt 2 lige før nakken", () => {
+test("steder over 10 min deles i 2 omgange — omgang 2 lige før nakken", () => {
   const w = sanitizeWish({ zones: [{ zone: "ryg", min: 4 }, { zone: "skuldre", min: 15 }, { zone: "haender", min: 2 }, { zone: "nakke", min: 6 }] })!;
   const { plan } = buildPlan(w, 0);
   assert.deepEqual(
@@ -75,6 +79,12 @@ test("skuldre over 10 min deles i to sæt — sæt 2 lige før nakken", () => {
     [["ryg", 240, 0], ["skuldre", 450, 1], ["haender", 120, 0], ["skuldre", 450, 2], ["nakke", 360, 0]],
   );
   assert.equal(buildPlan(sanitizeWish({ zones: [{ zone: "skuldre", min: 10 }] }), 0).plan.length, 1);
+  // Flere store steder: alle omgang 2 samlet før nakken
+  const many = buildPlan(sanitizeWish({ zones: [{ zone: "laar", min: 12 }, { zone: "ryg", min: 11 }, { zone: "nakke", min: 8 }] }), 0).plan;
+  assert.deepEqual(
+    many.map((p) => [p.zone, p.sec, p.set ?? 0]),
+    [["laar", 360, 1], ["ryg", 330, 1], ["laar", 360, 2], ["ryg", 330, 2], ["nakke", 480, 0]],
+  );
 });
 
 test("timeren går selv videre, når tiden er gået — også uden at nogen trykker", () => {
@@ -117,7 +127,10 @@ test("+1 giver ekstra tid (op til grænsen), og det tæller i regnskabet", () =>
   assert.equal(end.session!.sec, 600);
   let s = startActive({ id: "s", receiver: "owner", wish: sanitizeWish({ zones: [{ zone: "skuldre", min: 15 }] }), owedSec: 0, now: T0 });
   s = applyAction(s, "extend", T0, "d").active!;
-  assert.equal(s.plan[0].sec, 450); // et skuldersæt er højst 7½ min
+  assert.equal(s.plan[0].sec, 450); // en omgang er højst 7½ min
+  // Fuld plan på 45 min: +1 gør ingenting
+  const f = startActive({ id: "f", receiver: "owner", wish: null, owedSec: 0, now: T0 });
+  assert.equal(applyAction(f, "extend", T0, "d").active!.plan[0].sec, f.plan[0].sec);
 });
 
 test("Videre og Afslut: en tom massage gemmes ikke", () => {
@@ -131,7 +144,7 @@ test("Videre og Afslut: en tom massage gemmes ikke", () => {
   assert.equal(applyAction(empty, "finish", T0 + sec(2), "d").session, null);
   assert.deepEqual(applyAction(empty, "cancel", T0, "d"), { active: null, session: null });
   const short = applyAction(empty, "shorten", T0, "d").active!;
-  assert.equal(short.plan[0].sec, 120);
+  assert.equal(short.plan[0].sec, 180);
   assert.equal(short.rev, 2);
 });
 
@@ -152,7 +165,8 @@ test("talte kommandoer", () => {
   assert.equal(cue({ zone: "fodder", sec: 180 }, "venstre", "switch"), "Skift til venstre fod i halvandet minut.");
   assert.equal(cue({ zone: "nakke", sec: 360 }, null, "start"), "Næste: nakken i 6 minutter.");
   assert.equal(cue({ zone: "laegge", sec: 120 }, "hoejre", "start"), "Næste: højre læg i et minut.");
-  assert.equal(cue({ zone: "skuldre", sec: 450, set: 2 }, null, "start"), "Skuldrene igen, andet sæt, i 7 og et halvt minut.");
+  assert.equal(cue({ zone: "skuldre", sec: 450, set: 2 }, null, "start"), "Næste: skuldrene igen, anden omgang, i 7 og et halvt minut.");
+  assert.equal(cue({ zone: "laar", sec: 360, set: 1 }, "hoejre", "start"), "Næste: højre lår, første omgang, i 3 minutter.");
 });
 
 test("regnskabet: ekstra tid torsdag skal betales tilbage tirsdag", () => {
@@ -161,7 +175,7 @@ test("regnskabet: ekstra tid torsdag skal betales tilbage tirsdag", () => {
   assert.equal(l.diff, 480);
   assert.equal(owed(l, "owner"), 480);
   assert.equal(owed(l, "partner"), 0);
-  assert.equal(buildPlan(null, owed(l, "owner")).extraSec, 480);
+  assert.equal(buildPlan(sanitizeWish({ zones: [{ zone: "ryg", min: 6 }, { zone: "nakke", min: 6 }] }), owed(l, "owner")).extraSec, 480);
 });
 
 test("ur-format", () => {

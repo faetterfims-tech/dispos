@@ -2814,6 +2814,16 @@ body:has(.ms-app) .topbar {
   opacity: 0.6;
 }
 
+.ms-full {
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0.7rem;
+  border-radius: 12px;
+  background: rgb(255 207 112 / 0.12);
+  border: 1px solid rgb(255 207 112 / 0.35);
+  color: var(--ms-gold);
+  font-size: 0.88rem;
+}
+
 .ms-voices {
   list-style: none;
   margin: 0.6rem 0 0;

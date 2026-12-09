@@ -28,17 +28,17 @@ export interface Zone {
 
 /** I den rækkefølge massagen går: nedefra og op ad bagsiden, ud ad armene og til sidst nakken. */
 export const ZONES: Zone[] = [
-  { id: "fodder", name: "Fødder", min: 3, tip: "Tommelfingre i lange strøg under foden. Tryk på hælen og hver tå." },
-  { id: "laegge", name: "Lægge", min: 3, tip: "Lange strøg op mod knæet. Ælt læggen blødt mellem hænderne." },
-  { id: "laar", name: "Lår", min: 3, tip: "Hele hånden i lange strøg op ad låret. Undgå knæhasen." },
-  { id: "baller", name: "Baller", min: 2, tip: "Cirkler med håndroden eller knoerne. Godt fast tryk." },
-  { id: "laend", name: "Lænd", min: 3, tip: "Håndroden langs rygsøjlen, aldrig direkte på knoglerne." },
-  { id: "ryg", name: "Ryg", min: 4, tip: "Lange strøg fra lænden op mod skuldrene og ud til siderne." },
-  { id: "skuldre", name: "Skuldre", min: 4, tip: "Ælt kappemusklen mellem tommel og fingre. Find knuderne." },
-  { id: "overarme", name: "Overarme", min: 2, tip: "Ælt fra albuen op mod skulderen. Lidt fastere på bagsiden af armen." },
+  { id: "fodder", name: "Fødder", min: 4, tip: "Tommelfingre i lange strøg under foden. Tryk på hælen og hver tå." },
+  { id: "laegge", name: "Lægge", min: 4, tip: "Lange strøg op mod knæet. Ælt læggen blødt mellem hænderne." },
+  { id: "laar", name: "Lår", min: 4, tip: "Hele hånden i lange strøg op ad låret. Undgå knæhasen." },
+  { id: "baller", name: "Baller", min: 3, tip: "Cirkler med håndroden eller knoerne. Godt fast tryk." },
+  { id: "laend", name: "Lænd", min: 4, tip: "Håndroden langs rygsøjlen, aldrig direkte på knoglerne." },
+  { id: "ryg", name: "Ryg", min: 6, tip: "Lange strøg fra lænden op mod skuldrene og ud til siderne." },
+  { id: "skuldre", name: "Skuldre", min: 6, tip: "Ælt kappemusklen mellem tommel og fingre. Find knuderne." },
+  { id: "overarme", name: "Overarme", min: 3, tip: "Ælt fra albuen op mod skulderen. Lidt fastere på bagsiden af armen." },
   { id: "underarme", name: "Underarme", min: 2, tip: "Lange strøg fra håndleddet mod albuen med tommelfingrene." },
   { id: "haender", name: "Hænder", min: 2, tip: "Tryk i håndfladen med tommelfingeren og træk blidt i hver finger." },
-  { id: "nakke", name: "Nakke", min: 6, tip: "Langsomme cirkler med fingerspidserne op til hårgrænsen. Tag god tid." },
+  { id: "nakke", name: "Nakke", min: 7, tip: "Langsomme cirkler med fingerspidserne op til hårgrænsen. Tag god tid." },
 ];
 
 export const ZONE_IDS = ZONES.map((z) => z.id);
@@ -70,10 +70,13 @@ export const PRESSURES: { id: Pressure; name: string }[] = [
 const isPressure = (v: unknown): v is Pressure => v === "blid" || v === "mellem" || v === "fast";
 
 export const MIN_ZONE_MIN = 1;
-/** Højst 10 min pr. sted pr. gang — skuldrene dog 15 (7½ min pr. side). */
-export const zoneMax = (z: ZoneId) => (z === "skuldre" ? 15 : 10);
-/** Højeste grænse for noget sted (bruges til validering). */
+/** Højst 15 min pr. sted pr. massage. Over 10 min deles stedet i 2 omgange. */
 export const MAX_ZONE_MIN = 15;
+export const zoneMax = (_z: ZoneId) => MAX_ZONE_MIN;
+/** Over så mange minutter deles et sted i 2 omgange. */
+export const SPLIT_MIN = 10;
+/** En massage er højst 45 minutter — også med gæld og +1. */
+export const TOTAL_MAX_MIN = 45;
 /** Højst så meget "gæld" lægges oven i én massage. Resten venter til næste gang. */
 export const MAX_EXTRA_MIN = 30;
 
@@ -101,6 +104,14 @@ export function sanitizeWish(input: unknown): Wish | null {
   }
   const zones = ZONES.filter((z) => mins.has(z.id)).map((z) => ({ zone: z.id, min: mins.get(z.id)! }));
   if (zones.length === 0) return null;
+  // Højst 45 min i alt: tag et minut ad gangen fra det sted, der har mest.
+  let total = zones.reduce((s, z) => s + z.min, 0);
+  while (total > TOTAL_MAX_MIN) {
+    const big = zones.reduce((b, z) => (z.min > b.min ? z : b));
+    if (big.min <= MIN_ZONE_MIN) break;
+    big.min--;
+    total--;
+  }
   return {
     zones,
     pressure: isPressure(w.pressure) ? w.pressure : "mellem",
@@ -116,7 +127,7 @@ export interface PlanZone {
   zone: ZoneId;
   /** Planlagt tid i sekunder */
   sec: number;
-  /** Skuldrene over 10 min deles i to sæt: 1 og 2 */
+  /** Steder over 10 min deles i 2 omgange: 1 og 2 */
   set?: 1 | 2;
 }
 
@@ -166,26 +177,29 @@ export interface Session {
   extraSec: number;
 }
 
-/** Over så mange minutter deles skuldrene i to sæt. */
-export const SHOULDER_SPLIT_MIN = 10;
-
-/** Højeste tid for ét trin (sekunder). Et skuldersæt kan højst være halvdelen af 15 min. */
-export const stepMax = (p: PlanZone) => (zoneMax(p.zone) * 60) / (p.set ? 2 : 1);
+/** Højeste tid for ét trin (sekunder): 10 min for et helt sted, 7½ min for en omgang. */
+export const stepMax = (p: PlanZone) => (p.set ? (MAX_ZONE_MIN * 60) / 2 : SPLIT_MIN * 60);
 
 /**
- * Del skuldrene i to sæt, hvis de har mere end 10 min. Sæt 2 kommer lige før
- * nakken (eller til sidst), så skuldrene får en tur igen, når de er varme.
+ * Del hvert sted over 10 min i 2 omgange. Omgang 1 ligger på stedets plads;
+ * alle omgang 2 kommer samlet lige før nakken (eller til sidst), så stederne
+ * får en tur igen, når de er varme — og nakken stadig slutter massagen.
  */
-function splitShoulders(plan: PlanZone[]): PlanZone[] {
-  const i = plan.findIndex((p) => p.zone === "skuldre");
-  if (i < 0 || plan[i].sec <= SHOULDER_SPLIT_MIN * 60) return plan;
-  const first = Math.round(plan[i].sec / 2 / 30) * 30;
-  const out = [...plan];
-  out[i] = { zone: "skuldre", sec: first, set: 1 };
-  const second: PlanZone = { zone: "skuldre", sec: plan[i].sec - first, set: 2 };
-  const neck = out.findIndex((p) => p.zone === "nakke");
-  out.splice(neck < 0 ? out.length : neck, 0, second);
-  return out;
+function splitRounds(plan: PlanZone[]): PlanZone[] {
+  const main: PlanZone[] = [];
+  const seconds: PlanZone[] = [];
+  for (const p of plan) {
+    if (p.sec <= SPLIT_MIN * 60) {
+      main.push(p);
+      continue;
+    }
+    const first = Math.round(p.sec / 2 / 30) * 30;
+    main.push({ zone: p.zone, sec: first, set: 1 });
+    seconds.push({ zone: p.zone, sec: p.sec - first, set: 2 });
+  }
+  const neck = main.findIndex((p) => p.zone === "nakke" && !p.set);
+  main.splice(neck < 0 ? main.length : neck, 0, ...seconds);
+  return main;
 }
 
 /**
@@ -200,7 +214,8 @@ export function buildPlan(wish: Wish | null, owedSec: number): { plan: PlanZone[
   const base = w.zones.map((z) => Math.min(z.min, zoneMax(z.zone)));
   const add = base.map(() => 0);
   let given = 0;
-  while (given < want) {
+  const room = Math.max(0, TOTAL_MAX_MIN - base.reduce((s, m) => s + m, 0)); // aldrig over 45 min i alt
+  while (given < Math.min(want, room)) {
     let best = -1;
     let bestScore = -Infinity;
     w.zones.forEach((z, i) => {
@@ -216,7 +231,7 @@ export function buildPlan(wish: Wish | null, owedSec: number): { plan: PlanZone[
     given++;
   }
   const plan = w.zones.map((z, i) => ({ zone: z.zone, sec: (base[i] + add[i]) * 60 }));
-  return { plan: splitShoulders(plan), extraSec: given * 60 };
+  return { plan: splitRounds(plan), extraSec: given * 60 };
 }
 
 /** Sekunder til at gøre klar (olie på) før første sted og mellem hvert sted. */
@@ -316,6 +331,8 @@ export function applyAction(a: Active, action: Action, now: number, date: string
       return { active: bump({ ...a, segStart: a.segStart + (now - a.pausedAt), pausedAt: null }), session: null };
     case "extend":
     case "shorten": {
+      const total = a.plan.reduce((s, p) => s + p.sec, 0);
+      if (action === "extend" && total + 60 > TOTAL_MAX_MIN * 60) return { active: a, session: null }; // højst 45 min
       const plan = a.plan.map((p, i) => (i === a.index ? { ...p, sec: Math.max(60, Math.min(stepMax(p), p.sec + (action === "extend" ? 60 : -60))) } : p));
       return { active: bump({ ...a, plan }), session: null };
     }
@@ -372,11 +389,12 @@ export function cue(p: PlanZone, side: Side | null, kind: "start" | "switch", fi
   if (side && SIDE_NOUN[p.zone]) {
     const s = side === "hoejre" ? "højre" : "venstre";
     if (kind === "switch") return `Skift til ${s} ${SIDE_NOUN[p.zone]} i ${spokenDuration(half)}.`;
-    return `${first ? "Vi starter med" : "Næste:"} ${s} ${SIDE_NOUN[p.zone]} i ${spokenDuration(half)}.`;
+    const round = p.set === 1 ? ", første omgang," : p.set === 2 ? " igen, anden omgang," : "";
+    return `${first ? "Vi starter med" : "Næste:"} ${s} ${SIDE_NOUN[p.zone]}${round} i ${spokenDuration(half)}.`;
   }
   const name = DEF_NOUN[p.zone] ?? zoneName(p.zone).toLowerCase();
-  if (p.set) return `${p.set === 1 ? "Skuldrene, første sæt," : "Skuldrene igen, andet sæt,"} i ${spokenDuration(p.sec)}.`;
-  return `${first ? "Vi starter med" : "Næste:"} ${name} i ${spokenDuration(p.sec)}.`;
+  const round = p.set === 1 ? ", første omgang," : p.set === 2 ? " igen, anden omgang," : "";
+  return `${first ? "Vi starter med" : "Næste:"} ${name}${round} i ${spokenDuration(p.sec)}.`;
 }
 
 export const FINISH_CUE = "Færdig. Massagen er slut.";

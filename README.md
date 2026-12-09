@@ -58,8 +58,8 @@ Programmet ligger i `lib/traening/program.ts`, logikken i `lib/traening/logic.ts
 Daniel og Sofie masserer hinanden: **tirsdag masseres Daniel, torsdag Sofie**.
 
 - **Udseende**: eget mørkt "spa"-tema med bundbjælke (I aften · Ønsker · Regnskab · Del). Kroppene er glatte silhuetter set bagfra (blå mand, lyserød kvinde) med blød glød på stederne (`app/massage/Body.tsx`, `body-geometry.ts`).
-- **Steder** (i den rækkefølge massagen går): fødder → lægge → lår → baller → lænd → ryg → skuldre → overarme → underarme → hænder → nakke. Standard 34 min, nakken mest (6 min).
-- **Grænser**: højst 10 min pr. sted pr. gang, skuldrene højst 15. Over 10 min deles skuldrene i **2 sæt** — sæt 2 kommer lige før nakken.
+- **Steder** (i den rækkefølge massagen går): fødder → lægge → lår → baller → lænd → ryg → skuldre → overarme → underarme → hænder → nakke. Standard 45 min, nakken mest (7 min).
+- **Grænser**: en massage er højst **45 min** i alt — også med gæld og +1. Højst 15 min pr. sted; over 10 min deles stedet i **2 omgange**. Omgang 2 af alle store steder kommer samlet lige før nakken.
 - **Sider**: steder med to sider (fødder, lægge, lår, baller, over-/underarme, hænder) deles i to: først højre, så venstre. Kroppen viser, hvilken side der er i gang.
 - **Gør klar**: 10 sekunder før første sted og 10 sekunder mellem hvert sted til at komme olie på. Stemmen siger, hvad der kommer, og "Start", når tiden går. ▶ springer pausen over.
 - **Timeren** (fuld skærm) **går selv videre**, når tiden for et sted er gået — man behøver ikke røre telefonen. Serveren gør det også, hvis ingen telefon er tændt (`settle()` i `core.ts`, kaldes ved hver forespørgsel). "+1" giver ekstra tid (op til grænsen) og tæller i regnskabet.
@@ -67,7 +67,7 @@ Daniel og Sofie masserer hinanden: **tirsdag masseres Daniel, torsdag Sofie**.
 - **Talte kommandoer** (`app/massage/voice.ts`): "Vi starter med højre fod i halvandet minut", "Skift til venstre fod i halvandet minut", "Nu nakken i 6 minutter", "Skuldrene igen, andet sæt …", "Færdig". Kun den telefon, der trykkede Start (eller slog 🔊 til), taler.
 - **Fælles på begge telefoner**: massagen gemmes på serveren (`massage:active`) med serverens tidsstempler, og telefonerne henter hvert 2. sekund (ellers hvert 10.). Tryk sender den tilstand, telefonen så (`rev`), så to samtidige tryk ikke springer et sted over.
 - **Ønsker**: hver skriver sit eget (tryk på kroppen eller skydere, tryk, note). Ønsket bruges som plan, når man selv skal masseres, og vises for den anden.
-- **Regnskab**: al faktisk givet tid lægges sammen (tovtrækning). Skylder man, lægges tiden oveni næste gang (højst 30 min og aldrig over grænsen for et sted — resten venter). Varmekort på kroppene og tidslinje over tidligere massager.
+- **Regnskab**: al faktisk givet tid lægges sammen (tovtrækning). Skylder man, lægges tiden oveni næste gang, hvis der er plads inden for de 45 min og 15 min pr. sted — ellers venter den. Varmekort på kroppene og tidslinje over tidligere massager.
 - **Del** (kun Daniel): personligt link til Sofie (`/m/<token>`), som sætter en cookie (`dispos_massage`) med adgang til kun `/massage` og `/api/massage`. Kun en sha256-hash gemmes (`massage:partner`).
 
 Logikken ligger i `lib/massage/core.ts` (tests i `core.test.ts`), data i `lib/massage-store.ts` (`massage:active`, `massage:sessions`, `massage:wishes`, `massage:partner`).
