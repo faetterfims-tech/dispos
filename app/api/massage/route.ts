@@ -21,6 +21,8 @@ import { applyAction, copenhagenDate, isAction, isPerson, ledger, owed, sanitize
 
 export const dynamic = "force-dynamic";
 
+const BUILD = process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.VERCEL_DEPLOYMENT_ID ?? "dev";
+
 const fail = (error: string, status: number, extra: object = {}) => NextResponse.json({ ok: false, error, ...extra }, { status });
 
 /**
@@ -48,6 +50,8 @@ async function snapshot(me: Me) {
     names: { owner: "Daniel", partner: partner?.name ?? "Sofie" },
     /** Naturlig stemme (Azure) er sat op */
     tts: ttsConfigured(),
+    /** Hvilken udgave af appen serveren kører — telefonen genindlæser, når den ændrer sig */
+    build: BUILD,
     partner: me.person === "owner" ? { exists: !!partner, linked: !!partner?.tokenHash, lastSeen: partner?.lastSeen ?? null } : null,
     active,
     sessions,

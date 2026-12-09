@@ -51,6 +51,7 @@ interface Snapshot {
   me: { person: Person; name: string };
   names: Record<Person, string>;
   tts?: boolean;
+  build?: string;
   partner: { exists: boolean; linked: boolean; lastSeen: string | null } | null;
   active: Active | null;
   sessions: Session[];
@@ -137,6 +138,21 @@ export default function MassageApp() {
 
   const active = snap?.active ?? null;
   const isActive = !!active;
+
+  // Ny udgave af appen på serveren? Genindlæs, så telefonen ikke kører gammel kode
+  // (en app på hjemmeskærmen kan stå åben i dagevis). Alt gemmes på serveren, så intet går tabt —
+  // undtagen et ønske, man er i gang med at skrive, så under Ønsker vises en knap i stedet.
+  const firstBuild = useRef<string | null>(null);
+  const [newVersion, setNewVersion] = useState(false);
+  useEffect(() => {
+    const b = snap?.build;
+    if (!b) return;
+    if (firstBuild.current === null) firstBuild.current = b;
+    else if (b !== firstBuild.current) setNewVersion(true);
+  }, [snap?.build]);
+  useEffect(() => {
+    if (newVersion && tab !== "onsker" && !isActive) window.location.reload(); // ikke midt i en massage (stemmen skal låses op igen)
+  }, [newVersion, tab, isActive]);
   const voice = useVoice(!!snap?.tts);
 
   // Massagen er slut (også hvis serveren selv afsluttede den): sig det højt.
@@ -186,6 +202,11 @@ export default function MassageApp() {
         <div className="ms-gap">
           {!snap.configured && <p className="ms-error">Lageret er ikke koblet på endnu — intet bliver gemt.</p>}
           {error && <p className="ms-error">{error}</p>}
+          {newVersion && (
+            <button className="ms-pill ghost" onClick={() => window.location.reload()}>
+              Ny udgave af appen — tryk for at opdatere
+            </button>
+          )}
           {tab === "aften" && (
             <Tonight
               snap={snap}
@@ -609,8 +630,12 @@ function Wishes({ snap, busy, post, voice }: { snap: Snapshot; busy: boolean; po
             const on = has(z.id);
             const min = draft.zones.find((x) => x.zone === z.id)?.min ?? z.min;
             // Skyderen kan højst gå til 15 min — og ikke længere, end der er plads til inden for 45 min.
-            const max = Math.max(min, Math.min(zoneMax(z.id), min + TOTAL_MAX_MIN - wishMinutes(draft)));
+            // Fast skala 1–15 på alle skydere, så de andre aldrig flytter sig.
+            // "limit" er, hvor langt denne skyder kan nå, før de 45 min er brugt (resten vises gråt).
+            const max = zoneMax(z.id);
+            const limit = Math.max(min, Math.min(max, min + TOTAL_MAX_MIN - wishMinutes(draft)));
             const v = Math.min(min, max);
+            const pct = (n: number) => `${((n - MIN_ZONE_MIN) / (max - MIN_ZONE_MIN)) * 100}%`;
             return (
               <div key={z.id} className="ms-slider">
                 <div className="ms-slider-head">
@@ -631,7 +656,7 @@ function Wishes({ snap, busy, post, voice }: { snap: Snapshot; busy: boolean; po
                     min={MIN_ZONE_MIN}
                     max={max}
                     value={v}
-                    style={{ "--p": `${max > MIN_ZONE_MIN ? ((v - MIN_ZONE_MIN) / (max - MIN_ZONE_MIN)) * 100 : 100}%` } as CSSProperties}
+                    style={{ "--p": pct(v), "--l": pct(limit) } as CSSProperties}
                     onChange={(e) => setMin(z.id, Number(e.currentTarget.value))}
                     aria-label={`Minutter på ${z.name}`}
                   />
