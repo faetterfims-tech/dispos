@@ -10,6 +10,12 @@ export interface Tool {
 
 export const tools: Tool[] = [
   {
+    href: "/strom",
+    name: "Strøm",
+    description: "Dagens og morgendagens elpriser og jeres forbrug fra Eloverblik.",
+    icon: "⚡",
+  },
+  {
     href: "/solceller",
     name: "Solceller",
     description: "Hvad anlægget og batterierne faktisk sparer, time for time.",

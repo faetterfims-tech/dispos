@@ -6,6 +6,18 @@ Hvert værktøj ligger i sin egen mappe under `app/` og registreres i `lib/tools
 
 ## Værktøjer
 
+### Strøm (`/strom`)
+
+Erstatning for Min Strøm: elpriser og forbrug uden abonnement.
+
+- **Priser**: dagens priser pr. time eller kvarter og fra ca. kl. 13 også morgendagens. Pris = (spotpris + net- og systemtariffer + elafgift + evt. tillæg) × 1,25. "Lige nu" med fordeling, laveste/højeste/gennemsnit, billigste 3 timer i træk. Farver: billig < 90 % af dagens snit, dyr > 115 %.
+- **Forbrug**: Dag (pr. time), Måned (pr. dag, udgift opad og snitpris nedad som i Min Strøm, plus sammenligning med samme måned sidste år), År (pr. måned) og Årrække.
+- **Kilder**: spotpriser fra Energi Data Service (`DayAheadPrices` pr. kvarter fra 1. okt. 2025, før det `Elspotprices` pr. time). Måledata (køb E17, salg E18) og aktuelle tariffer/abonnementer fra Eloverbliks Customer API (`lib/strom/eloverblik.ts`). Ældre tariffer slås op i `DatahubPricelist` ud fra navn og netselskabets GLN; findes de ikke, bruges de ældste kendte som skøn (markeret med *). Elafgiften tages fra Skattestyrelsens satser pr. periode (`lib/strom/elafgift.ts`, 0,8 øre i 2026–27).
+- **Indsamling**: `/api/strom/sync` henter priser for i dag/i morgen, tariffer (én gang i døgnet), de seneste 10 dages måledata og derefter historik bagud 60 dage ad gangen (op til 5 år). Alt gemmes dag for dag i Redis undervejs (`strom:m:<dag>`, `strom:s:<dag>`, opsummeringer i `strom:sum`), så intet tabes ved afbrydelse. GitHub Actions kører den kl. 05:15, 12:05, 13:05 og 17:30 UTC (`.github/workflows/strom.yml`), og siden kører den selv, når den åbnes (hvis det er over 3 timer siden, eller historikken ikke er færdig).
+- **Indstillinger**: leverandørens tillæg pr. kWh, abonnement pr. måned og fradrag i salgsprisen. Ændringer regner alle dage om.
+- Udgiften pr. dag er den variable pris (kWh × pris pr. kvarter/time). Faste abonnementer vises separat pr. måned.
+- Logikken er ren TypeScript med tests: `lib/strom/calc.ts`, `parse.ts`, `strom.test.ts`.
+
 ### Solceller (`/solceller`)
 
 Regner time for time ud, hvad solceller og batteri faktisk sparer, ved at sammenligne tre scenarier:
@@ -89,6 +101,9 @@ Logikken ligger i `lib/massage/core.ts` (tests i `core.test.ts`), data i `lib/ma
 | `SUNMATE_API_TOKEN` | SunMate → Integrations → Manage API Tokens (rettigheder: `assets:read`, `live_dashboard:read`). |
 | `SUNMATE_ASSET_ID` | Valgfri. Ellers bruges den første inverter. |
 | `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` | Valgfri. Naturlig dansk stemme i massage-appen. Opret en *Speech*-ressource i Azure-portalen, og kopiér nøgle og region (fx `westeurope`). |
+| `ELOVERBLIK_REFRESH_TOKEN` | Strøm: refresh-token fra eloverblik.dk → log ind → dit navn → *Datadeling* → *Opret token*. |
+| `ELOVERBLIK_METERING_POINT` | Valgfri. Målepunkts-id, hvis der er flere forbrugsmålepunkter. |
+| `STROM_PRICE_AREA` | Valgfri. `DK1` (standard, Jylland/Fyn) eller `DK2`. |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Sættes automatisk, når Upstash for Redis forbindes under Vercel → Storage. |
 
 GitHub-secret (Settings → Secrets and variables → Actions): `DISPOS_PASSWORD`, så indsamlingen kan logge ind.
