@@ -80,3 +80,21 @@ export async function get(key: string): Promise<string | null> {
 export async function setIfAbsent(key: string, value: string): Promise<boolean> {
   return (await command<string | null>(["SET", key, value, "NX"])) === "OK";
 }
+
+/** Henter flere streng-nøgler på én gang (null for dem, der ikke findes). */
+export async function mget(keys: string[]): Promise<(string | null)[]> {
+  if (keys.length === 0) return [];
+  return command<(string | null)[]>(["MGET", ...keys]);
+}
+
+/** Sætter flere streng-nøgler på én gang. */
+export async function mset(entries: Record<string, string>): Promise<void> {
+  const flat = Object.entries(entries).flat();
+  if (flat.length === 0) return;
+  await command(["MSET", ...flat]);
+}
+
+/** Sætter en streng-nøgle, der udløber efter et antal sekunder. */
+export async function setEx(key: string, value: string, seconds: number): Promise<void> {
+  await command(["SET", key, value, "EX", Math.max(1, Math.round(seconds))]);
+}
