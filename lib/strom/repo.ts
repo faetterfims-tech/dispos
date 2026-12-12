@@ -1,12 +1,12 @@
 import "server-only";
 import { get, hgetall, hset, mget, mset, set, setEx } from "../store";
 import { monthlySubscriptions, summarizeDay } from "./calc";
-import { fetchSpot, fetchTariffHistory } from "./eds";
+import { fetchGridCTariffs, fetchSpot, fetchTariffHistory } from "./eds";
 import { charges, eloverblikConfigured, meteringPoints, timeSeries, type MeteringPoint } from "./eloverblik";
 import { isTaxTariff } from "./elafgift";
-import { mergeIntoDays, mergeTariffHistory, parseCharges, parseTimeSeries } from "./parse";
+import { ENERGINET_GLN, isProductionTariff, mergeIntoDays, mergeTariffHistory, parseCharges, parseTimeSeries } from "./parse";
 import { addDays, localDay, localHourMinute, todayLocal } from "./time";
-import { DEFAULT_SETTINGS, type DaySummary, type MeterDay, type Settings, type SpotDay, type TariffSet } from "./types";
+import { DEFAULT_SETTINGS, type DaySummary, type TariffPeriod, type MeterDay, type Settings, type SpotDay, type TariffSet } from "./types";
 
 /**
  * Lageret for Strøm (Upstash Redis):
@@ -170,9 +170,35 @@ const hash = (s: string) => {
 async function refreshTariffs(meta: Record<string, string>, ids: string[], log: string[], force = false): Promise<boolean> {
   const fresh = meta.chargesAt && Date.now() - Date.parse(meta.chargesAt) < 20 * 3600_000;
   if (fresh && !force) return false;
-  const parsed = parseCharges(await charges(ids));
+  // Kun forbrugsmålepunktets tariffer bruges i købsprisen. Produktionsmålepunktets
+  // (indfødning, balance) bliver ellers lagt oven i købsprisen ved en fejl.
+  const [consumptionId, ...otherIds] = ids;
+  const parsed = parseCharges(await charges([consumptionId]));
+  parsed.periods = parsed.periods.filter((p) => !isProductionTariff(p.name));
   if (parsed.errors.length) log.push(`Tariffer: ${parsed.errors.join("; ")}`);
-  if (parsed.periods.length === 0) {
+  // Netselskabets GLN: ejer af en ikke-Energinet-tarif på et af målepunkterne.
+  let gridOwner = parsed.periods.find((p) => p.owner && p.owner !== ENERGINET_GLN && !isTaxTariff(p.name))?.owner ?? "";
+  if (!gridOwner && otherIds.length) {
+    try {
+      const other = parseCharges(await charges(otherIds));
+      gridOwner = other.periods.find((p) => p.owner && p.owner !== ENERGINET_GLN && !isTaxTariff(p.name))?.owner ?? "";
+    } catch {
+      /* kun til at finde netselskabet */
+    }
+  }
+  // Eloverblik sender ikke altid netselskabets forbrugstarif (fx Konstant). Så hentes
+  // den tidsdifferentierede C-tarif og rabatten direkte fra DatahubPricelist.
+  let gridC: TariffPeriod[] = [];
+  const hasGridConsumption = parsed.periods.some((p) => p.owner === gridOwner && !isTaxTariff(p.name));
+  if (gridOwner && !hasGridConsumption) {
+    try {
+      gridC = await fetchGridCTariffs(gridOwner);
+      log.push(`Netselskabets tarif (C): ${gridC.length} perioder fra DatahubPricelist.`);
+    } catch (err) {
+      log.push(`Netselskabets tarif: ${(err as Error).message}`);
+    }
+  }
+  if (parsed.periods.length === 0 && gridC.length === 0) {
     log.push("Eloverblik returnerede ingen tariffer.");
     await hset(K.meta, { chargesAt: new Date().toISOString() });
     return false;
@@ -192,7 +218,7 @@ async function refreshTariffs(meta: Record<string, string>, ids: string[], log: 
     }
   }
   const set_: TariffSet = {
-    periods: mergeTariffHistory(parsed.periods, history),
+    periods: [...mergeTariffHistory(parsed.periods, history), ...gridC],
     subscriptions: parsed.subscriptions,
     fetchedAt: new Date().toISOString(),
     history: historyOk ? "datahub" : "none",

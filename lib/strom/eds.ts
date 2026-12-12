@@ -1,5 +1,5 @@
 import "server-only";
-import { parseDatahubPricelist, spotIntoDays } from "./parse";
+import { parseDatahubPricelist, parseGridCTariffs, spotIntoDays } from "./parse";
 import { addDays } from "./time";
 import type { SpotDay, TariffPeriod } from "./types";
 
@@ -86,4 +86,15 @@ export async function fetchTariffHistory(name: string, owner: string): Promise<T
     limit: "0",
   });
   return parseDatahubPricelist(recs, name, owner);
+}
+
+/** Netselskabets forbrugstarif for husstande (C) inkl. rabat, fra `from` og frem. */
+export async function fetchGridCTariffs(owner: string, from = "2023-01-01"): Promise<TariffPeriod[]> {
+  if (!owner) return [];
+  const recs = await dataset("DatahubPricelist", {
+    filter: JSON.stringify({ GLN_Number: [owner], ChargeType: ["D03"] }),
+    start: from,
+    limit: "0",
+  });
+  return parseGridCTariffs(recs, owner);
 }

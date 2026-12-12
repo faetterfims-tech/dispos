@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { monthlySubscriptions, slotPrices, summarizeDay, tariffsForDay } from "./calc";
 import { elafgift } from "./elafgift";
-import { mergeIntoDays, mergeTariffHistory, parseCharges, parseDatahubPricelist, parseTimeSeries, spotIntoDays } from "./parse";
+import { gridCKind, isProductionTariff, mergeIntoDays, mergeTariffHistory, parseCharges, parseDatahubPricelist, parseGridCTariffs, parseTimeSeries, spotIntoDays } from "./parse";
 import { dayMinutes, dayStart } from "./time";
 import { DEFAULT_SETTINGS, type MeterDay, type TariffPeriod } from "./types";
 
@@ -171,4 +171,44 @@ test("DatahubPricelist-historik flettes under de aktuelle perioder", () => {
   assert.equal(merged.length, 2);
   assert.equal(merged[1].from, "2026-04-01");
   assert.equal(merged[1].to, "2026-10-01");
+});
+
+test("netselskabets C-tarif: genkender tarif og rabat, ikke lokal kollektiv eller indfødning", () => {
+  assert.equal(gridCKind("Nettarif C"), "tariff");
+  assert.equal(gridCKind("Nettarif C time"), "tariff");
+  assert.equal(gridCKind("Rabat på Nettarif C -  KONSTANT Net A/S"), "rebate");
+  assert.equal(gridCKind("Rabat Nettarif C - KONSTANT Net A/S"), "rebate");
+  assert.equal(gridCKind("Nettarif C lokal kollektiv"), null);
+  assert.equal(gridCKind("Rabat Nettarif C lokal kollektiv"), null);
+  assert.equal(gridCKind("Nettarif indfødning C"), null);
+  assert.equal(gridCKind("Nettarif B lav"), null);
+});
+
+test("netselskabets C-tarif: skiftende navne bliver én tarif uden overlap", () => {
+  const row = (Note: string, ValidFrom: string, ValidTo: string | null, p: number) => ({
+    Note,
+    ValidFrom: `${ValidFrom}T00:00:00`,
+    ValidTo: ValidTo ? `${ValidTo}T00:00:00` : null,
+    ...Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`Price${i + 1}`, i >= 17 && i < 21 ? p * 3 : p])),
+  });
+  const out = parseGridCTariffs(
+    [
+      row("Nettarif C time", "2026-01-01", "2026-04-01", 0.06),
+      row("Nettarif C", "2026-03-01", "2026-04-01", 0.0605),
+      row("Nettarif C", "2026-04-01", null, 0.07),
+      row("Rabat på Nettarif C -  KONSTANT Net A/S", "2026-03-01", null, -0.01),
+      row("Nettarif C lokal kollektiv", "2026-03-01", null, 9),
+    ],
+    "5790000683345",
+  );
+  const t = out.filter((p) => p.name.startsWith("Nettarif"));
+  assert.deepEqual(t.map((p) => [p.from, p.to]), [["2026-01-01", "2026-03-01"], ["2026-03-01", "2026-04-01"], ["2026-04-01", null]]);
+  assert.equal(out.filter((p) => p.name.startsWith("Rabat")).length, 1);
+  assert.ok(Math.abs(t[2].prices[17] - 0.21) < 1e-9);
+});
+
+test("produktionstariffer genkendes, så de ikke lægges i købsprisen", () => {
+  assert.equal(isProductionTariff("Indfødningstarif produktion"), true);
+  assert.equal(isProductionTariff("Balancetarif for produktion"), true);
+  assert.equal(isProductionTariff("Systemtarif"), false);
 });

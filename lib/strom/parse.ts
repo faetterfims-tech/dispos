@@ -210,3 +210,47 @@ export function mergeTariffHistory(current: TariffPeriod[], history: TariffPerio
 }
 
 export { addDays };
+
+/** Energinets GLN (system-, net- og indfødningstariffer). */
+export const ENERGINET_GLN = "5790000432752";
+
+/** Tariffer, der kun gælder for produktion/salg (indfødning, balance). */
+export const isProductionTariff = (name: string) => /indf[øo]dning|produktion/i.test(name);
+
+/**
+ * Netselskabets almindelige forbrugstarif for C-kunder (husstande) og rabatten på den,
+ * fx "Nettarif C", "Nettarif C time", "Rabat på Nettarif C - KONSTANT Net A/S".
+ * Ikke "lokal kollektiv", indfødning eller A/B-tariffer.
+ */
+export function gridCKind(note: string): "tariff" | "rebate" | null {
+  const n = note.replace(/\s+/g, " ").trim();
+  if (/lokal|kollektiv|indf[øo]dning|produktion/i.test(n)) return null;
+  if (/^nettarif c( time)?$/i.test(n)) return "tariff";
+  if (/^rabat( på)? nettarif c( time)?( -.*)?$/i.test(n)) return "rebate";
+  return null;
+}
+
+/**
+ * Netselskabets C-tarif fra DatahubPricelist-rækker, samlet under to faste navne,
+ * så skiftende navne ("Nettarif C time" → "Nettarif C") bliver én tarif over tid.
+ */
+export function parseGridCTariffs(records: any[], owner: string): TariffPeriod[] {
+  const out: TariffPeriod[] = [];
+  for (const kind of ["tariff", "rebate"] as const) {
+    const rows = (records ?? []).filter((r) => gridCKind(String(r?.Note ?? "")) === kind);
+    const name = kind === "tariff" ? "Nettarif C (netselskab)" : "Rabat på nettarif C (netselskab)";
+    const periods = parseDatahubPricelist(rows, name, owner).sort((a, b) => a.from.localeCompare(b.from));
+    // Overlappende perioder (samme tarif under to navne): den senest startede gælder.
+    for (let i = 0; i < periods.length; i++) {
+      const next = periods.slice(i + 1).find((p) => p.from > periods[i].from);
+      if (next && (!periods[i].to || periods[i].to! > next.from)) periods[i] = { ...periods[i], to: next.from };
+    }
+    const seen = new Set<string>();
+    for (const p of periods) {
+      if (seen.has(p.from)) continue;
+      seen.add(p.from);
+      if (!p.to || p.to > p.from) out.push(p);
+    }
+  }
+  return out;
+}
