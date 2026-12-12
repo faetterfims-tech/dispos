@@ -194,12 +194,14 @@ async function refreshTariffs(meta: Record<string, string>, ids: string[], log: 
   // Eloverblik sender ikke altid netselskabets forbrugstarif (fx Konstant). Så hentes
   // den tidsdifferentierede C-tarif og rabatten direkte fra DatahubPricelist.
   let gridC: TariffPeriod[] = [];
+  let failed = false;
   const hasGridConsumption = parsed.periods.some((p) => p.owner === gridOwner && !isTaxTariff(p.name));
   if (gridOwner && !hasGridConsumption) {
     try {
       gridC = await fetchGridCTariffs(gridOwner);
       log.push(`Netselskabets tarif (C): ${gridC.length} perioder fra DatahubPricelist.`);
     } catch (err) {
+      failed = true;
       log.push(`Netselskabets tarif: ${(err as Error).message}`);
     }
   }
@@ -219,8 +221,18 @@ async function refreshTariffs(meta: Record<string, string>, ids: string[], log: 
       if (h.length) historyOk = true;
       history.push(...h);
     } catch (err) {
+      failed = true;
       log.push(`Tarifhistorik for ${name}: ${(err as Error).message}`);
     }
+  }
+  // Fejler et kald (fx HTTP 429 fra Energi Data Service), beholdes de gemte tariffer,
+  // så købsprisen ikke mister netselskabets tarif eller historikken. Næste kørsel prøver igen.
+  const prev = await getTariffs();
+  if (failed && prev && prev.periods.length) {
+    await set(K.tariffs, JSON.stringify({ ...prev, production: production.length ? production : prev.production }));
+    await hset(K.meta, { chargesAt: new Date(Date.now() - 19 * 3600_000).toISOString() });
+    log.push("Tariffer: et kald fejlede, så de gemte tariffer beholdes. Prøver igen om lidt.");
+    return false;
   }
   const set_: TariffSet = {
     periods: [...mergeTariffHistory(parsed.periods, history), ...gridC],
