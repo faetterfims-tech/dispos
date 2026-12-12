@@ -4022,3 +4022,13 @@ body:has(.st-app) .topbar{display:none}
   .st-app .st-nav button{padding:0 4px!important;min-height:50px;font-weight:500;background:none;border-radius:0}
   .st-app .st-seg button{min-height:0;padding:.5rem .3rem}
 }
+/* Strøm på iPhone: alle faner – luft under statuslinjen, ingen sidelæns rulning, knapper i temaet */
+@media (max-width:600px){
+  body:has(.st-app) .st-app.st-app{padding-top:max(36px, calc(env(safe-area-inset-top) + 22px))}
+  html:has(.st-app),body:has(.st-app){overflow-x:hidden}
+  .st-app{overflow-x:clip}
+}
+.st-app .st-btn{min-height:40px;padding:0 14px;border-radius:3px;background:rgb(92 225 255 / .1);border:1px solid rgb(92 225 255 / .45);color:var(--st-accent);font-family:var(--mono);font-size:12px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;box-shadow:0 0 10px rgb(92 225 255 / .12) inset}
+.st-app .st-btn.st-btn-2{background:transparent;border-color:var(--st-line);color:var(--st-dim);box-shadow:none}
+.st-app .st-btn:disabled{opacity:.45}
+.st-app .st-field input{background:var(--st-track);border:1px solid var(--st-line);border-radius:3px;color:var(--st-text);font-family:var(--mono);font-size:16px}
