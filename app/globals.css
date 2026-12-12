@@ -4011,3 +4011,8 @@ body:has(.ms-app) .topbar {
 html:has(.st-app),body:has(.st-app){background:#04070d}
 body:has(.st-app) .topbar{display:none}
 @media (max-width:600px){body:has(.st-app) .page{padding:0}}
+/* Strøm på mobil: ingen rulning under statuslinjen (giver iOS' skygge-effekt) */
+@media (max-width:600px){
+  html:has(.st-mm),body:has(.st-mm){height:100%;overflow:hidden;overscroll-behavior:none}
+  body:has(.st-mm) .st-app.st-app{padding-top:calc(8px + env(safe-area-inset-top))}
+}
