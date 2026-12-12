@@ -4007,3 +4007,7 @@ body:has(.ms-app) .topbar {
 .st-app .st-mm-list{overflow:hidden}
 .st-app .st-mm-pick button{min-height:0!important;padding:0!important;font-weight:400}
 .st-app .st-mm-pick input,.st-app .st-mm-pick select{min-height:0!important;padding:0!important;border:0!important;background:none!important}
+/* Strøm: ingen hvid dispos-bjælke i toppen; hele siden mørk */
+html:has(.st-app),body:has(.st-app){background:#04070d}
+body:has(.st-app) .topbar{display:none}
+@media (max-width:600px){body:has(.st-app) .page{padding:0}}

@@ -1,7 +1,7 @@
 import "server-only";
 import { get, hgetall, hset, mget, mset, set, setEx } from "../store";
 import { monthlySubscriptions, summarizeDay } from "./calc";
-import { fetchGridCTariffs, fetchSpot, fetchTariffHistory } from "./eds";
+import { fetchPricelist, fetchSpot, gridCFrom, tariffHistoryFrom } from "./eds";
 import { charges, eloverblikConfigured, meteringPoints, timeSeries, type MeteringPoint } from "./eloverblik";
 import { isTaxTariff } from "./elafgift";
 import { ENERGINET_GLN, isProductionTariff, mergeIntoDays, mergeTariffHistory, parseCharges, parseTimeSeries } from "./parse";
@@ -191,40 +191,35 @@ async function refreshTariffs(meta: Record<string, string>, ids: string[], log: 
       log.push(`Tariffer for salg: ${(err as Error).message}`);
     }
   }
-  // Eloverblik sender ikke altid netselskabets forbrugstarif (fx Konstant). Så hentes
-  // den tidsdifferentierede C-tarif og rabatten direkte fra DatahubPricelist.
-  let gridC: TariffPeriod[] = [];
-  let failed = false;
+  // Alt fra DatahubPricelist hentes i ét kald (Energi Data Service tillader ét kald pr. minut).
+  const names = new Map<string, { name: string; owner: string }>();
+  for (const p of parsed.periods) if (!isTaxTariff(p.name)) names.set(`${p.name}|${p.owner}`, p);
   const hasGridConsumption = parsed.periods.some((p) => p.owner === gridOwner && !isTaxTariff(p.name));
-  if (gridOwner && !hasGridConsumption) {
-    try {
-      gridC = await fetchGridCTariffs(gridOwner);
-      log.push(`Netselskabets tarif (C): ${gridC.length} perioder fra DatahubPricelist.`);
-    } catch (err) {
-      failed = true;
-      log.push(`Netselskabets tarif: ${(err as Error).message}`);
-    }
+  const owners = [...[...names.values()].map((n) => n.owner), ...(gridOwner && !hasGridConsumption ? [gridOwner] : [])];
+  let recs: unknown[] = [];
+  let failed = false;
+  try {
+    recs = await fetchPricelist(owners);
+  } catch (err) {
+    failed = true;
+    log.push(`DatahubPricelist: ${(err as Error).message}`);
   }
-  if (parsed.periods.length === 0 && gridC.length === 0) {
+  // Eloverblik sender ikke altid netselskabets forbrugstarif (fx Konstant). Så bruges
+  // den tidsdifferentierede C-tarif og rabatten fra DatahubPricelist.
+  let gridC: TariffPeriod[] = [];
+  if (gridOwner && !hasGridConsumption && !failed) {
+    gridC = gridCFrom(recs, gridOwner);
+    log.push(`Netselskabets tarif (C): ${gridC.length} perioder fra DatahubPricelist.`);
+  }
+  if (parsed.periods.length === 0 && gridC.length === 0 && !failed) {
     log.push("Eloverblik returnerede ingen tariffer.");
     await hset(K.meta, { chargesAt: new Date().toISOString() });
     return false;
   }
-  // Historik fra DatahubPricelist for de samme tariffer (elafgiften har sin egen tabel).
-  const history = [];
-  let historyOk = false;
-  const names = new Map<string, { name: string; owner: string }>();
-  for (const p of parsed.periods) if (!isTaxTariff(p.name)) names.set(`${p.name}|${p.owner}`, p);
-  for (const { name, owner } of names.values()) {
-    try {
-      const h = await fetchTariffHistory(name, owner);
-      if (h.length) historyOk = true;
-      history.push(...h);
-    } catch (err) {
-      failed = true;
-      log.push(`Tarifhistorik for ${name}: ${(err as Error).message}`);
-    }
-  }
+  // Historik for de samme tariffer (elafgiften har sin egen tabel).
+  const history: TariffPeriod[] = [];
+  for (const { name, owner } of names.values()) history.push(...tariffHistoryFrom(recs, name, owner));
+  const historyOk = history.length > 0;
   // Fejler et kald (fx HTTP 429 fra Energi Data Service), beholdes de gemte tariffer,
   // så købsprisen ikke mister netselskabets tarif eller historikken. Næste kørsel prøver igen.
   const prev = await getTariffs();

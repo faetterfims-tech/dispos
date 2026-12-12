@@ -78,6 +78,34 @@ export async function fetchSpot(area: string, from: string, to: string): Promise
   return out;
 }
 
+/**
+ * Alle tariffer (D03) for en række netvirksomheder i ét kald. Energi Data Service tillader
+ * kun ét kald pr. IP pr. datasæt pr. minut, så flere kald i træk bliver afvist med HTTP 429.
+ */
+export async function fetchPricelist(owners: string[], from = "2021-01-01"): Promise<any[]> {
+  const gln = [...new Set(owners.filter(Boolean))];
+  if (!gln.length) return [];
+  return dataset("DatahubPricelist", {
+    filter: JSON.stringify({ GLN_Number: gln, ChargeType: ["D03"] }),
+    start: from,
+    limit: "0",
+  });
+}
+
+/** Historiske perioder for én tarif ud fra rækker hentet med fetchPricelist. */
+export function tariffHistoryFrom(recs: unknown[], name: string, owner: string): TariffPeriod[] {
+  return parseDatahubPricelist(
+    (recs as any[]).filter((r) => String(r?.GLN_Number) === owner && String(r?.Note ?? "") === name),
+    name,
+    owner,
+  );
+}
+
+/** Netselskabets C-tarif og rabat ud fra rækker hentet med fetchPricelist. */
+export function gridCFrom(recs: unknown[], owner: string): TariffPeriod[] {
+  return parseGridCTariffs((recs as any[]).filter((r) => String(r?.GLN_Number) === owner), owner);
+}
+
 /** Historiske perioder for én tarif fra DatahubPricelist. Tom liste, hvis den ikke findes. */
 export async function fetchTariffHistory(name: string, owner: string): Promise<TariffPeriod[]> {
   if (!owner) return [];
