@@ -4001,3 +4001,9 @@ body:has(.ms-app) .topbar {
 .st-mm-total span{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--st-dim)}
 .st-mm-total b{font-family:var(--mono);font-size:18px;font-weight:500;color:var(--st-text);line-height:1}
 .st-mm-total b.st-mm-cost{color:var(--st-cost);text-shadow:0 0 10px rgb(76 157 255 / .35)}
+/* Strøm: nulstil dispos' generelle knap-regler i mobilgrafen */
+.st-app .st-mm-row{min-height:0!important;padding:0 2px!important;border-radius:0;font-weight:inherit;background:none;color:var(--st-text)}
+.st-app .st-mm-row:disabled{opacity:1}
+.st-app .st-mm-list{overflow:hidden}
+.st-app .st-mm-pick button{min-height:0!important;padding:0!important;font-weight:400}
+.st-app .st-mm-pick input,.st-app .st-mm-pick select{min-height:0!important;padding:0!important;border:0!important;background:none!important}
