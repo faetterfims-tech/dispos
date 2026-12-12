@@ -261,27 +261,66 @@ async function fetchMeter(p: Points, from: string, to: string): Promise<Set<stri
   return touchedDays;
 }
 
-/** Genberegner dagsopsummeringer. */
-async function summarize(days: string[], deadline: number): Promise<{ done: string[]; left: string[] }> {
+/**
+ * Genberegner dagsopsummeringer. Stopper pænt, hvis spotpriserne ikke kan hentes lige nu
+ * (fx HTTP 429 fra Energi Data Service), og returnerer de resterende dage, så de prøves igen.
+ * En forgangen dag uden spotpris opsummeres ikke, men venter, til prisen findes.
+ */
+async function summarize(days: string[], deadline: number, log: string[] = []): Promise<{ done: string[]; left: string[] }> {
   const [tariffs, settings] = await Promise.all([getTariffs(), getSettings()]);
   const periods = tariffs?.periods ?? [];
+  const today = todayLocal();
   const done: string[] = [];
+  const waiting: string[] = [];
   const sorted = [...days].sort();
   for (let i = 0; i < sorted.length; i += 60) {
-    if (Date.now() > deadline) return { done, left: sorted.slice(i) };
+    if (Date.now() > deadline) return { done, left: [...waiting, ...sorted.slice(i)] };
     const part = sorted.slice(i, i + 60);
     const meters = await readMany<MeterDay>(part.map(K.meter));
-    const spots = await ensureSpot(part);
+    let spots: Map<string, SpotDay>;
+    try {
+      spots = await ensureSpot(part);
+    } catch (err) {
+      log.push(`Spotpriser til opsummering: ${(err as Error).message} — prøver igen senere.`);
+      return { done, left: [...waiting, ...sorted.slice(i)] };
+    }
     const fields: Record<string, string> = {};
     part.forEach((d, j) => {
       const m = meters[j];
       if (!m) return;
-      fields[d] = JSON.stringify(summarizeDay(d, m, spots.get(d) ?? null, periods, settings));
+      const spot = spots.get(d) ?? null;
+      if (!spot && d < today) {
+        waiting.push(d);
+        return;
+      }
+      fields[d] = JSON.stringify(summarizeDay(d, m, spot, periods, settings));
       done.push(d);
     });
-    await hset(K.sum, fields);
+    if (Object.keys(fields).length) await hset(K.sum, fields);
   }
-  return { done, left: [] };
+  return { done, left: waiting };
+}
+
+/**
+ * Finder dage med gemte måledata, men uden opsummering (fx tabt ved en tidligere fejl).
+ * Kører højst én gang i døgnet.
+ */
+async function findUnsummarized(meta: Record<string, string>, today: string): Promise<string[]> {
+  if (meta.gapCheck === today) return [];
+  const from = meta.backTo && meta.backTo < today ? meta.backTo : addDays(today, -366 * HISTORY_YEARS);
+  const summed = new Set(Object.keys(await hgetall(K.sum)));
+  const candidates: string[] = [];
+  for (let d = from; d <= today; d = addDays(d, 1)) if (!summed.has(d)) candidates.push(d);
+  const found: string[] = [];
+  for (let i = 0; i < candidates.length; i += 200) {
+    const part = candidates.slice(i, i + 200);
+    const vals = await mget(part.map(K.meter));
+    part.forEach((d, j) => {
+      if (vals[j]) found.push(d);
+    });
+  }
+  await hset(K.meta, { gapCheck: today });
+  return found;
 }
 
 export interface SyncResult {
@@ -360,8 +399,10 @@ export async function sync(budgetMs = 45_000, opts: { forceTariffs?: boolean } =
       toSum = [...new Set([...all, ...toSum])];
       await hset(K.meta, { rebuild: "" });
     }
-    toSum = [...new Set([...toSum, ...pending])];
-    const { done, left } = await summarize(toSum, deadline);
+    const gaps = await findUnsummarized(meta, today);
+    if (gaps.length) log.push(`Fandt ${gaps.length} dage med måledata uden opsummering.`);
+    toSum = [...new Set([...toSum, ...pending, ...gaps])];
+    const { done, left } = await summarize(toSum, deadline, log);
     await hset(K.meta, { sumLeft: left.length ? JSON.stringify(left) : "" });
     log.push(`Opsummeret ${done.length} dage${left.length ? `, ${left.length} venter` : ""}.`);
 
