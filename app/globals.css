@@ -4010,4 +4010,4 @@ body:has(.ms-app) .topbar {
 /* Strøm: ingen hvid dispos-bjælke i toppen; hele siden mørk */
 html:has(.st-app),body:has(.st-app){background:#04070d}
 body:has(.st-app) .topbar{display:none}
-body:has(.st-app) .page{padding:0;max-width:none}
+@media (max-width:600px){body:has(.st-app) .page{padding:0}}
