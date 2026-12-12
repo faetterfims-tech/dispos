@@ -527,7 +527,13 @@ function MobileChart({ title, rows, onPrev, onNext, canPrev, canNext, onPick, un
       const stack = (el.closest(".st-stack") as HTMLElement) || el;
       const app = el.closest(".st-app") as HTMLElement | null;
       const pad = app ? parseFloat(getComputedStyle(app).paddingBottom) || 0 : 0;
-      const over = stack.getBoundingClientRect().bottom + pad - window.innerHeight;
+      // Bunden er toppen af bundmenuen (den er fast og kan være højere end forventet på iPhone),
+      // ellers den synlige højde. visualViewport er den rigtige højde i iOS' hjemmeskærms-apps.
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      const nav = app?.querySelector(".st-nav") as HTMLElement | null;
+      const navTop = nav && getComputedStyle(nav).position === "fixed" ? nav.getBoundingClientRect().top : null;
+      const limit = navTop != null ? Math.min(vh, navTop) - 8 : vh - pad;
+      const over = stack.getBoundingClientRect().bottom - limit;
       const cur = el.getBoundingClientRect().height;
       const next = Math.max(240, Math.floor(cur - over - 2));
       if (Math.abs(next - cur) > 1) setH(next);
@@ -542,9 +548,11 @@ function MobileChart({ title, rows, onPrev, onNext, canPrev, canNext, onPick, un
     };
     run();
     window.addEventListener("resize", run);
+    window.visualViewport?.addEventListener("resize", run);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", run);
+      window.visualViewport?.removeEventListener("resize", run);
     };
   }, [h, rows.length]);
 

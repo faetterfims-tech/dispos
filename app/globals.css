@@ -4016,3 +4016,9 @@ body:has(.st-app) .topbar{display:none}
   html:has(.st-mm),body:has(.st-mm){height:100%;overflow:hidden;overscroll-behavior:none}
   body:has(.st-mm) .st-app.st-app{padding-top:calc(8px + env(safe-area-inset-top))}
 }
+/* Strøm på iPhone: tom, mørk zone under statuslinjen, så iOS' kant-sløring kun rammer baggrund */
+@media (max-width:600px){
+  body:has(.st-mm) .st-app.st-app{padding-top:max(36px, calc(env(safe-area-inset-top) + 22px))}
+  .st-app .st-nav button{padding:0 4px!important;min-height:50px;font-weight:500;background:none;border-radius:0}
+  .st-app .st-seg button{min-height:0;padding:.5rem .3rem}
+}
