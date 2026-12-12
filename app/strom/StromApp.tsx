@@ -287,6 +287,7 @@ function PricesTab({ prices }: { prices: PricesResp | null }) {
       p: h.total,
       s: sellOfHour(sel.slots, h.t),
       cur: h.t === nowH,
+      sub: h.t === nowH ? "nu" : undefined,
     }));
     const [, mm, dd] = sel.date.split("-").map(Number);
     return (

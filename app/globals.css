@@ -4032,3 +4032,10 @@ body:has(.st-app) .topbar{display:none}
 .st-app .st-btn.st-btn-2{background:transparent;border-color:var(--st-line);color:var(--st-dim);box-shadow:none}
 .st-app .st-btn:disabled{opacity:.45}
 .st-app .st-field input{background:var(--st-track);border:1px solid var(--st-line);border-radius:3px;color:var(--st-text);font-family:var(--mono);font-size:16px}
+/* Strøm: tydelig markering af den aktuelle time under Priser */
+.st-mm-pl .st-mm-cur{position:relative;background:rgb(92 225 255 / .14);border-radius:2px;box-shadow:inset 2px 0 0 var(--st-accent),inset 0 0 0 1px rgb(92 225 255 / .45),0 0 12px rgb(92 225 255 / .18)}
+.st-mm-pl .st-mm-cur .st-mm-date{color:var(--st-accent);font-weight:700}
+.st-mm-pl .st-mm-cur .st-mm-date em{font-style:normal;font-size:.7em;letter-spacing:.12em;text-transform:uppercase;margin-left:.3em;padding:0 .3em;border-radius:2px;background:var(--st-accent);color:#04070d;font-weight:700}
+.st-mm-pl .st-mm-cur .st-mm-s,.st-mm-pl .st-mm-cur .st-mm-p{font-weight:700}
+.st-mm-pl .st-mm-row{padding-left:3px!important}
+.st-mm-pl .st-mm-row,.st-mm-cols:not(.st-mm-cols4){grid-template-columns:3.3em minmax(0,1fr) 3em 3.1em}.st-mm-pl .st-mm-date{white-space:nowrap}
