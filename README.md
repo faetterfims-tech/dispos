@@ -101,7 +101,7 @@ Logikken ligger i `lib/massage/core.ts` (tests i `core.test.ts`), data i `lib/ma
 | `SUNMATE_API_TOKEN` | SunMate → Integrations → Manage API Tokens (rettigheder: `assets:read`, `live_dashboard:read`). |
 | `SUNMATE_ASSET_ID` | Valgfri. Ellers bruges den første inverter. |
 | `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` | Valgfri. Naturlig dansk stemme i massage-appen. Opret en *Speech*-ressource i Azure-portalen, og kopiér nøgle og region (fx `westeurope`). |
-| `ELOVERBLIK_REFRESH_TOKEN` | Strøm: refresh-token fra eloverblik.dk → log ind → dit navn → *Datadeling* → *Opret token*. |
+| `ELOVERBLIK_REFRESH_TOKEN` | Strøm: refresh-token fra eloverblik.dk → log ind → dit navn → *Datadeling* → *Opret token* (ikke "Del via link"). Kræver en ny deploy, før den virker. |
 | `ELOVERBLIK_METERING_POINT` | Valgfri. Målepunkts-id, hvis der er flere forbrugsmålepunkter. |
 | `STROM_PRICE_AREA` | Valgfri. `DK1` (standard, Jylland/Fyn) eller `DK2`. |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Sættes automatisk, når Upstash for Redis forbindes under Vercel → Storage. |
