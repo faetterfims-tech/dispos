@@ -43,7 +43,7 @@ async function prices() {
   const days = [today, tomorrow]
     .filter((d) => spots.has(d))
     .map((d) => {
-      const { slots, est } = slotPrices(d, spots.get(d) ?? null, periods, settings);
+      const { slots, est } = slotPrices(d, spots.get(d) ?? null, periods, settings, tariffs?.production ?? []);
       return { date: d, est, slots };
     });
   return { area: priceArea(), hasTariffs: periods.length > 0, days, now: Date.now() };

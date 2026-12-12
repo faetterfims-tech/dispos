@@ -42,6 +42,8 @@ export interface TariffSet {
   fetchedAt: string;
   /** Hvor de historiske perioder kom fra. */
   history: "datahub" | "none";
+  /** Produktionsmålepunktets tariffer (indfødning, balance), trækkes fra salgsprisen. */
+  production?: TariffPeriod[];
 }
 
 export interface Settings {
@@ -71,4 +73,8 @@ export interface PriceSlot {
   markup: number;
   /** Samlet pris inkl. 25 % moms. null hvis spotprisen mangler. */
   total: number | null;
+  /** Tariffer for salg ekskl. moms. */
+  sellTariff?: number;
+  /** Salgspris: spot minus tariffer for salg og elselskabets gebyr (uden moms). */
+  sell?: number | null;
 }

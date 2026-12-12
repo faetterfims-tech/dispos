@@ -57,11 +57,12 @@ function spotAt(spot: SpotDay | null, slot: number): number | null {
 }
 
 /** Prisen pr. kvarter for en lokal dag. */
-export function slotPrices(day: string, spot: SpotDay | null, periods: TariffPeriod[], settings: Settings): { slots: PriceSlot[]; est: boolean } {
+export function slotPrices(day: string, spot: SpotDay | null, periods: TariffPeriod[], settings: Settings, production: TariffPeriod[] = []): { slots: PriceSlot[]; est: boolean } {
   const start = dayStart(day);
   const minutes = dayMinutes(day);
   const normal = minutes === 1440;
   const t = tariffsForDay(periods, day);
+  const pt = tariffsForDay(production, day);
   const fixedTax = elafgift(day);
   const slots: PriceSlot[] = [];
   for (let s = 0; s < minutes / SLOT; s++) {
@@ -79,7 +80,9 @@ export function slotPrices(day: string, spot: SpotDay | null, periods: TariffPer
     const tax = fixedTax ?? t.tax.reduce((sum, p) => sum + pick(p, hour, q), 0);
     const sp = spotAt(spot, s);
     const total = sp == null ? null : (sp + tariff + tax + settings.markup) * VAT;
-    slots.push({ t: ms, spot: sp, tariff, tax, markup: settings.markup, total });
+    const sellTariff = pt.grid.reduce((sum, p) => sum + pick(p, hour, q), 0);
+    const sell = sp == null ? null : sp - sellTariff - settings.sellFee;
+    slots.push({ t: ms, spot: sp, tariff, tax, markup: settings.markup, total, sellTariff, sell });
   }
   return { slots, est: t.est };
 }
