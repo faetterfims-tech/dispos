@@ -178,12 +178,17 @@ async function refreshTariffs(meta: Record<string, string>, ids: string[], log: 
   if (parsed.errors.length) log.push(`Tariffer: ${parsed.errors.join("; ")}`);
   // Netselskabets GLN: ejer af en ikke-Energinet-tarif på et af målepunkterne.
   let gridOwner = parsed.periods.find((p) => p.owner && p.owner !== ENERGINET_GLN && !isTaxTariff(p.name))?.owner ?? "";
-  if (!gridOwner && otherIds.length) {
+  // Produktionsmålepunktet: dets tariffer (indfødning, balance) bruges til salgsprisen,
+  // og det kan afsløre netselskabet, hvis forbrugsmålepunktet ikke gør.
+  let production: TariffPeriod[] = [];
+  if (otherIds.length) {
     try {
       const other = parseCharges(await charges(otherIds));
-      gridOwner = other.periods.find((p) => p.owner && p.owner !== ENERGINET_GLN && !isTaxTariff(p.name))?.owner ?? "";
-    } catch {
-      /* kun til at finde netselskabet */
+      production = other.periods.filter((p) => isProductionTariff(p.name) && !isTaxTariff(p.name));
+      if (!gridOwner) gridOwner = other.periods.find((p) => p.owner && p.owner !== ENERGINET_GLN && !isTaxTariff(p.name))?.owner ?? "";
+      if (production.length) log.push(`Tariffer for salg: ${production.length} perioder.`);
+    } catch (err) {
+      log.push(`Tariffer for salg: ${(err as Error).message}`);
     }
   }
   // Eloverblik sender ikke altid netselskabets forbrugstarif (fx Konstant). Så hentes
@@ -222,6 +227,7 @@ async function refreshTariffs(meta: Record<string, string>, ids: string[], log: 
     subscriptions: parsed.subscriptions,
     fetchedAt: new Date().toISOString(),
     history: historyOk ? "datahub" : "none",
+    production,
   };
   const before = meta.tariffHash;
   const after = hash(JSON.stringify(set_.periods));

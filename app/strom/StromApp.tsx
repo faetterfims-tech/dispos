@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DaySummary, PriceSlot, Settings } from "@/lib/strom/types";
 import { DualBars, PriceChart, Comparison, levelOf, type Col, type Level } from "./charts";
-import { fmt3, fmtKr, fmtKwh, fmtPrice, monthName, MONTHS_SHORT, weekdayDate } from "./format";
-
+import { fmt3, fmtKr, fmtKwh, fmtPrice, monthName, MONTHS, MONTHS_SHORT, weekdayDate } from "./format";
 type Tab = "priser" | "forbrug" | "indstillinger";
 type Range = "dag" | "maaned" | "aar" | "aarraekke";
 
@@ -84,8 +83,21 @@ function addTo(a: Agg, s: DaySummary) {
 }
 
 export default function StromApp() {
+  // Husk sidst valgte fane og periode.
   const [tab, setTab] = useState<Tab>("forbrug");
   const [range, setRange] = useState<Range>("maaned");
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem("strom-view") || "{}");
+      if (v.tab) setTab(v.tab);
+      if (v.range) setRange(v.range);
+    } catch {}
+  }, []);
+  useEffect(() => {
+    try {
+      localStorage.setItem("strom-view", JSON.stringify({ tab, range }));
+    } catch {}
+  }, [tab, range]);
   const [ov, setOv] = useState<Overview | null>(null);
   const [prices, setPrices] = useState<PricesResp | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -167,7 +179,6 @@ export default function StromApp() {
   return (
     <div className="st-app">
       <header className="st-head">
-        <div className="st-place">⌂ {address || "Strøm"}</div>
         <h1 className="st-title">{tab === "priser" ? "Priser" : tab === "forbrug" ? "Forbrug" : "Indstillinger"}</h1>
       </header>
 
@@ -186,13 +197,13 @@ export default function StromApp() {
       <nav className="st-nav" role="tablist">
         {(
           [
-            ["priser", "Priser", "⚡"],
-            ["forbrug", "Forbrug", "📊"],
-            ["indstillinger", "Indstillinger", "⚙︎"],
-          ] as [Tab, string, string][]
+            ["priser", "Priser", <path key="p" d="M3 17l4.5-5 3.5 3 4-6 3 3.5L21 9" />],
+            ["forbrug", "Forbrug", <path key="f" d="M5 20V13M10 20V6M15 20v-9M20 20v-5M3 20h18" />],
+            ["indstillinger", "Indstillinger", <path key="i" d="M4 7h10M18 7h2M4 17h3M11 17h9M14 4.5v5M7 14.5v5" />],
+          ] as [Tab, string, any][]
         ).map(([id, label, icon]) => (
           <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
-            <span aria-hidden>{icon}</span>
+            <svg viewBox="0 0 24 24" aria-hidden>{icon}</svg>
             {label}
           </button>
         ))}
@@ -202,6 +213,15 @@ export default function StromApp() {
 }
 
 /* ───────────── Priser ───────────── */
+
+/** Salgspris for en time: spot − tariffer for salg − elselskabets gebyr (uden moms). */
+function sellOfHour(slots: PriceSlot[], t: number): number | null {
+  const vs = slots
+    .filter((x) => x.t >= t && x.t < t + 3600_000)
+    .map((x) => x.sell ?? (x.spot == null ? null : x.spot - (x.sellTariff ?? 0)))
+    .filter((v): v is number => v != null);
+  return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null;
+}
 
 function hourly(slots: PriceSlot[]) {
   const out: { t: number; total: number | null; spot: number | null; tariff: number; tax: number }[] = [];
@@ -223,6 +243,7 @@ function hourly(slots: PriceSlot[]) {
 const hhmm = (t: number) => new Date(t).toLocaleTimeString("da-DK", { timeZone: "Europe/Copenhagen", hour: "2-digit", minute: "2-digit" });
 
 function PricesTab({ prices }: { prices: PricesResp | null }) {
+  const mobile = useIsMobile();
   const [which, setWhich] = useState(0);
   const [quarter, setQuarter] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -235,8 +256,49 @@ function PricesTab({ prices }: { prices: PricesResp | null }) {
   const today = prices.days.find((d) => d.date === todayStr());
   const tomorrow = prices.days.find((d) => d.date === addDays(todayStr(), 1));
   const days = [today, tomorrow].filter(Boolean) as PricesResp["days"];
-  const sel = days[Math.min(which, days.length - 1)];
+  const sel0 = days[Math.min(which, days.length - 1)];
+  const sel = sel0;
+  const seg = (
+    <div className="st-seg st-seg-sm" role="tablist">
+      {days.map((d, i) => (
+        <button key={d.date} role="tab" aria-selected={sel?.date === d.date} onClick={() => setWhich(i)}>
+          {d === today ? "I dag" : "I morgen"}
+        </button>
+      ))}
+    </div>
+  );
   const nowSlot = today?.slots.find((s) => s.t <= now && now < s.t + 15 * 60_000);
+
+  if (mobile && sel) {
+    const nowH = Math.floor(now / 3600_000) * 3600_000;
+    const rows: MRow[] = hourly(sel.slots).map((h) => ({
+      key: hhmm(h.t).slice(0, 2),
+      label: hhmm(h.t).slice(0, 2),
+      kwh: null,
+      cost: null,
+      p: h.total,
+      s: sellOfHour(sel.slots, h.t),
+      cur: h.t === nowH,
+    }));
+    const [, mm, dd] = sel.date.split("-").map(Number);
+    return (
+      <div className="st-stack">
+        <MobileChart
+          title={`${sel0 === today ? "I dag" : "I morgen"} · ${wdOf(sel.date)} ${dd}. ${MONTHS_SHORT[mm - 1].replace(".", "").toLowerCase()}`}
+          rows={rows}
+          unit="time"
+          priceOnly
+          scaleMax={Math.max(...days.flatMap((d) => hourly(d.slots).map((x) => x.total ?? 0)))}
+          onPrev={() => setWhich(0)}
+          onNext={() => setWhich(1)}
+          canPrev={sel0 !== today && !!today}
+          canNext={sel0 === today && !!tomorrow}
+          note="Køb: hele bjælken, inkl. alt · Salg: den mørke del, spot − tariffer for salg − gebyr, uden moms"
+        />
+        {days.length > 1 && seg}
+      </div>
+    );
+  }
 
   return (
     <div className="st-stack">
@@ -245,7 +307,8 @@ function PricesTab({ prices }: { prices: PricesResp | null }) {
       )}
       {today && nowSlot && <NowCard slots={today.slots} cur={nowSlot} />}
 
-      {days.length > 0 && (
+      {days.length > 1 && seg}
+      {false && (
         <div className="st-seg st-seg-sm" role="tablist">
           {days.map((d, i) => (
             <button key={d.date} role="tab" aria-selected={sel?.date === d.date} onClick={() => setWhich(i)}>
@@ -387,11 +450,355 @@ function cheapestWindow(hours: { t: number; total: number | null }[], n: number)
   return best;
 }
 
+
+/* ───────────── Mobil: måned som lodret liste ───────────── */
+
+function useIsMobile() {
+  const q = "(max-width: 600px)";
+  const [m, setM] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia(q);
+    const on = () => setM(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return m;
+}
+
+const WD = ["sø", "ma", "ti", "on", "to", "fr", "lø"];
+const wdOf = (d: string) => {
+  const [y, m, dd] = d.split("-").map(Number);
+  return WD[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()];
+};
+
+interface MRow {
+  key: string;
+  label: string;
+  sub?: string;
+  kwh: number | null;
+  cost: number | null;
+  p: number | null;
+  future?: boolean;
+  cur?: boolean;
+  s?: number | null;
+  date?: string;
+}
+
+/** Fælles lodret graf til mobil: én række pr. time/dag/måned/år, fylder skærmen uden at rulle. */
+function MobileChart({ title, rows, onPrev, onNext, canPrev, canNext, onPick, unit, loading, priceOnly, invert, note, scaleMax, caption, pick }: {
+  title: string;
+  rows: MRow[];
+  onPrev?: () => void;
+  onNext?: () => void;
+  canPrev?: boolean;
+  canNext?: boolean;
+  onPick?: (key: string) => void;
+  unit: string;
+  loading?: boolean;
+  priceOnly?: boolean;
+  invert?: boolean;
+  note?: string;
+  scaleMax?: number;
+  caption?: string;
+  pick?: { type: "date" | "month" | "year"; value: string; min?: string; max?: string; options?: string[]; onChange: (v: string) => void };
+}) {
+  const kwh = rows.reduce((a, r) => a + (r.kwh ?? 0), 0);
+  const cost = rows.reduce((a, r) => a + (r.cost ?? 0), 0);
+  const ps = rows.map((r) => r.p).filter((v): v is number => v != null);
+  const avgP = priceOnly ? ps.reduce((a, b) => a + b, 0) / (ps.length || 1) : kwh > 0 ? cost / kwh : 0;
+  const priced = rows.filter((r) => r.p != null && (priceOnly || (r.kwh ?? 0) > 0));
+  const lo = priced.length ? priced.reduce((a, r) => ((r.p as number) < (a.p as number) ? r : a)) : null;
+  const hi = priced.length ? priced.reduce((a, r) => ((r.p as number) > (a.p as number) ? r : a)) : null;
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const ss = rows.map((r) => r.s).filter((v): v is number => v != null);
+  const sAvg = ss.length ? ss.reduce((a, b) => a + b, 0) / ss.length : null;
+  const valOf = (r: MRow) => (priceOnly ? r.p : r.kwh);
+  const maxKwh = scaleMax || Math.max(0, ...rows.map((r) => valOf(r) ?? 0)) || 1;
+
+  const ref = useRef<HTMLDivElement>(null);
+  const [h, setH] = useState(() => (typeof window === "undefined" ? 480 : Math.max(240, window.innerHeight - 330)));
+  useEffect(() => {
+    // Tilpas højden, så hele siden (inkl. vælgeren under grafen) står uden at rulle.
+    const fit = () => {
+      const el = ref.current;
+      if (!el) return;
+      // Mål hvor langt indholdet (inkl. vælgeren) når ned, også når der er plads tilovers.
+      const stack = (el.closest(".st-stack") as HTMLElement) || el;
+      const app = el.closest(".st-app") as HTMLElement | null;
+      const pad = app ? parseFloat(getComputedStyle(app).paddingBottom) || 0 : 0;
+      const over = stack.getBoundingClientRect().bottom + pad - window.innerHeight;
+      const cur = el.getBoundingClientRect().height;
+      const next = Math.max(240, Math.floor(cur - over - 2));
+      if (Math.abs(next - cur) > 1) setH(next);
+    };
+    let raf = 0;
+    const run = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        fit();
+        raf = requestAnimationFrame(fit);
+      });
+    };
+    run();
+    window.addEventListener("resize", run);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", run);
+    };
+  }, [h, rows.length]);
+
+  const n = Math.max(1, rows.length);
+  const rowH = h / n;
+  const fs = Math.max(10, Math.min(14, rowH * 0.62));
+
+  return (
+    <section className={`st-card st-mm${priceOnly ? " st-mm-price" : ""}`}>
+      <div className="st-mm-stats">
+        <div>
+          <b className="st-t-low">{lo ? fmtPrice(lo.p) : "–"}</b>
+          <span>Laveste{lo ? ` · ${lo.label}${lo.sub ? ` ${lo.sub}` : ""}` : ""}</span>
+        </div>
+        <div>
+          <b>{ps.length ? fmtPrice(avgP) : "–"}</b>
+          <span>Gennemsnit</span>
+        </div>
+        <div>
+          <b className="st-t-high">{hi ? fmtPrice(hi.p) : "–"}</b>
+          <span>Højeste{hi ? ` · ${hi.label}${hi.sub ? ` ${hi.sub}` : ""}` : ""}</span>
+        </div>
+      </div>
+      <div className={`st-mm-cols${priceOnly ? "" : " st-mm-cols4"}`} aria-hidden style={{ fontSize: fs }}>
+        {pick ? (
+          <span className="st-mm-pick" style={{ gridColumn: "1 / 3" }}>
+            <button aria-label="Forrige" disabled={!canPrev} onClick={onPrev}>‹</button>
+            <label>
+              <span>{caption}</span>
+              <svg viewBox="0 0 12 12" aria-hidden><path d="M3 4.5l3 3 3-3" /></svg>
+              {pick.type === "year" ? (
+                <select aria-label="Vælg år" value={pick.value} onChange={(e) => pick.onChange(e.target.value)}>
+                  {(pick.options ?? []).map((o) => (
+                    <option key={o} value={o}>{o}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type={pick.type}
+                  aria-label={pick.type === "date" ? "Vælg dato" : "Vælg måned"}
+                  value={pick.value}
+                  min={pick.min}
+                  max={pick.max}
+                  onChange={(e) => e.target.value && pick.onChange(e.target.value)}
+                />
+              )}
+            </label>
+            <button aria-label="Næste" disabled={!canNext} onClick={onNext}>›</button>
+          </span>
+        ) : (
+          <>
+            <span className="st-mm-cap">{caption ?? (priceOnly ? "kl." : "")}</span>
+            <span />
+          </>
+        )}
+        <span className="st-mm-r st-mm-rs">{priceOnly ? "salg" : "kWh"}</span>
+        <span className="st-mm-r">{priceOnly ? "køb" : "kr/kWh"}</span>
+      </div>
+      <div
+        className={`st-mm-list${priceOnly ? " st-mm-pl" : ""}`}
+        ref={ref}
+        onPointerDown={(e) => (swipe.current = { x: e.clientX, y: e.clientY })}
+        onPointerUp={(e) => {
+          const st = swipe.current;
+          swipe.current = null;
+          if (!st) return;
+          const dx = e.clientX - st.x, dy = e.clientY - st.y;
+          if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+          if (dx > 0 && onPrev && canPrev) onPrev();
+          if (dx < 0 && onNext && canNext) onNext();
+        }} style={{ height: h, fontSize: fs }}>
+        {loading && <p className="st-muted">Henter …</p>}
+        {!loading &&
+          [...rows].reverse().map((r) => {
+            const lv = levelOf(r.p, avgP);
+            const level = invert && lv ? (lv === "low" ? "high" : lv === "high" ? "low" : lv) : lv;
+            const v = valOf(r);
+            return (
+              <button
+                key={r.key}
+                className={`st-mm-row${r.cur ? " st-mm-cur" : ""}${v == null ? " st-mm-empty" : ""}`}
+                style={{ height: rowH }}
+                disabled={v == null || !onPick}
+                onClick={() => onPick && onPick(r.key)}
+                aria-label={`${r.label}${r.sub ? ` ${r.sub}` : ""}: ${v == null ? "ingen data" : priceOnly ? `${fmtPrice(r.p)} kr/kWh` : `${fmtKwh(r.kwh ?? 0)}, ${fmtPrice(r.p)} kr/kWh, ${fmtKr(r.cost ?? 0)}`}`}
+              >
+                <span className="st-mm-date">
+                  {r.label}
+                  {r.sub && <em>{r.sub}</em>}
+                </span>
+                <span className="st-mm-track">{v != null && v > 0 && <i className={`st-${level ?? "mid"}`} style={{ width: `${Math.max(1.5, (v / maxKwh) * 100)}%` }} />}
+                  {priceOnly && r.s != null && (
+                    <b className="st-mm-sell" style={{ width: `${Math.max(0, Math.min(100, (r.s / maxKwh) * 100))}%` }} />
+                  )}
+                </span>
+                {priceOnly && <span className="st-mm-s">{r.s == null ? "" : fmtPrice(r.s)}</span>}
+                {!priceOnly && <span className="st-mm-kwh">{r.kwh == null ? (r.future ? "" : "–") : fmt3(r.kwh)}</span>}
+                <span className={`st-mm-p st-t-${level ?? "mid"}`}>{r.p == null ? "" : fmtPrice(r.p)}</span>
+              </button>
+            );
+          })}
+      </div>
+      {!priceOnly && (
+        <div className="st-mm-total">
+          <div>
+            <span>Samlet forbrug</span>
+            <b>{fmtKwh(kwh)}</b>
+          </div>
+          <div>
+            <span>Samlet udgift</span>
+            <b className="st-mm-cost">{fmtKr(cost)}</b>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function aggRow(key: string, label: string, a: Agg | undefined, extra: Partial<MRow> = {}): MRow {
+  return { key, label, kwh: a && a.days ? a.kwh : null, cost: a && a.days ? a.cost : null, p: a && a.kwh > 0 ? a.cost / a.kwh : null, ...extra };
+}
+
+function MobileDay({ ov, day, setDay, first, last }: { ov: Overview; day: string; setDay: (d: string) => void; first: string; last: string }) {
+  const [data, setData] = useState<DayResp | null>(null);
+  useEffect(() => {
+    let alive = true;
+    getJson<DayResp>(`/api/strom/data?view=day&date=${day}`).then((d) => alive && setData(d)).catch(() => alive && setData({ date: day, res: 60, est: false, rows: [] }));
+    return () => {
+      alive = false;
+    };
+  }, [day]);
+  const rows: MRow[] = useMemo(() => {
+    const out: MRow[] = [];
+    if (!data) return out;
+    const per = Math.max(1, Math.round(60 / data.res));
+    for (let i = 0, h = 0; i < data.rows.length; i += per, h++) {
+      const part = data.rows.slice(i, i + per);
+      const ks = part.filter((r) => r.k != null);
+      const k = ks.length ? ks.reduce((a, r) => a + (r.k as number), 0) : null;
+      const cs = part.filter((r) => r.c != null);
+      const c = cs.length ? cs.reduce((a, r) => a + (r.c as number), 0) : null;
+      out.push({ key: String(h), label: String(h).padStart(2, "0"), kwh: k, cost: c, p: k && c != null && k > 0 ? c / k : null });
+    }
+    return out;
+  }, [data]);
+  const [y, m, d] = day.split("-").map(Number);
+  return (
+    <MobileChart
+      title={`${wdOf(day)} ${d}. ${MONTHS[m - 1]} ${y}`}
+      caption={`${wdOf(day)} ${d}. ${MONTHS_SHORT[m - 1].replace(".", "").toLowerCase()} ${y}`}
+      pick={{ type: "date", value: day, min: first, max: last, onChange: (v) => setDay(v < first ? first : v > last ? last : v) }}
+      rows={rows}
+      loading={!data}
+      unit="time"
+      onPrev={() => setDay(addDays(day, -1))}
+      onNext={() => setDay(addDays(day, 1))}
+      canPrev={day > first}
+      canNext={day < last}
+    />
+  );
+}
+
+function MobileMonth({ ov, byMonth, onDay }: { ov: Overview; byMonth: Map<string, Agg>; onDay: (d: string) => void }) {
+  const months = useMemo(() => {
+    const ms = [...byMonth.keys()].sort();
+    const cur = todayStr().slice(0, 7);
+    if (!ms.includes(cur) && (ms.length === 0 || ms[ms.length - 1] < cur)) ms.push(cur);
+    return ms;
+  }, [byMonth]);
+  const [idx, setIdx] = useState(months.length - 1);
+  const month = months[Math.min(idx, months.length - 1)];
+  const today = todayStr();
+  const dayMax = useMemo(() => Math.max(1, ...Object.values(ov.summary).map((x) => x[0] || 0)), [ov]);
+  const rows: MRow[] = Array.from({ length: daysInMonth(month) }, (_, i) => {
+    const d = `${month}-${String(i + 1).padStart(2, "0")}`;
+    const s = ov.summary[d];
+    return { key: String(i + 1), date: d, label: String(i + 1), sub: wdOf(d), kwh: s ? s[0] : null, cost: s ? s[1] : null, p: s && s[0] > 0 ? s[1] / s[0] : null, future: d > today, cur: d === ov.meta.lastMeterDay };
+  });
+  return (
+    <MobileChart
+      title={monthName(month)}
+      caption={`${MONTHS[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`}
+      pick={{
+        type: "month",
+        value: month,
+        min: months[0],
+        max: months[months.length - 1],
+        onChange: (v) => {
+          const i = months.indexOf(v);
+          setIdx(i >= 0 ? i : v < months[0] ? 0 : months.length - 1);
+        },
+      }}
+      rows={rows}
+      unit="dag"
+      onPick={(k) => {
+        const d = `${month}-${k.padStart(2, "0")}`;
+        if (ov.summary[d]) onDay(d);
+      }}
+      scaleMax={dayMax}
+      onPrev={() => setIdx((i) => Math.max(0, i - 1))}
+      onNext={() => setIdx((i) => Math.min(months.length - 1, i + 1))}
+      canPrev={idx > 0}
+      canNext={idx < months.length - 1}
+    />
+  );
+}
+
+function MobileYear({ byMonth }: { byMonth: Map<string, Agg> }) {
+  const years = useMemo(() => [...new Set([...byMonth.keys()].map((m) => m.slice(0, 4)))].sort(), [byMonth]);
+  const [idx, setIdx] = useState(years.length - 1);
+  const y = years[Math.min(idx, years.length - 1)] ?? todayStr().slice(0, 4);
+  const cur = todayStr().slice(0, 7);
+  const rows: MRow[] = MONTHS_SHORT.map((name, i) => {
+    const k = `${y}-${String(i + 1).padStart(2, "0")}`;
+    return aggRow(String(i), name.replace(".", ""), byMonth.get(k), { future: k > cur, cur: k === cur });
+  });
+  const monthMax = Math.max(1, ...[...byMonth.values()].map((a) => a.kwh));
+  return (
+    <MobileChart
+      title={y}
+      caption={y}
+      pick={{ type: "year", value: y, options: years, onChange: (v) => setIdx(Math.max(0, years.indexOf(v))) }}
+      rows={rows}
+      unit="måned"
+      scaleMax={monthMax}
+      onPrev={() => setIdx((i) => Math.max(0, i - 1))}
+      onNext={() => setIdx((i) => Math.min(years.length - 1, i + 1))}
+      canPrev={idx > 0}
+      canNext={idx < years.length - 1}
+    />
+  );
+}
+
+function MobileYears({ byMonth }: { byMonth: Map<string, Agg> }) {
+  const byYear = new Map<string, Agg>();
+  for (const [m, a] of byMonth) {
+    const y = m.slice(0, 4);
+    const t = byYear.get(y) ?? emptyAgg();
+    t.kwh += a.kwh;
+    t.cost += a.cost;
+    t.days += a.days;
+    byYear.set(y, t);
+  }
+  const ys = [...byYear.keys()].sort();
+  const rows = ys.map((y) => aggRow(y, y, byYear.get(y), { cur: y === todayStr().slice(0, 4) }));
+  return <MobileChart title={ys.length ? `${ys[0]}–${ys[ys.length - 1]}` : "Årrække"} caption="år" rows={rows} unit="år" />;
+}
+
 /* ───────────── Forbrug ───────────── */
 
 function ConsumptionTab({ ov, range, setRange, day, setDay }: { ov: Overview; range: Range; setRange: (r: Range) => void; day: string | null; setDay: (d: string | null) => void }) {
   const summary = ov.summary;
   const dayKeys = useMemo(() => Object.keys(summary).sort(), [summary]);
+  const mobile = useIsMobile();
 
   const byMonth = useMemo(() => {
     const m = new Map<string, Agg>();
@@ -423,22 +830,40 @@ function ConsumptionTab({ ov, range, setRange, day, setDay }: { ov: Overview; ra
     setRange("dag");
   };
 
+  const seg = (
+    <div className="st-seg" role="tablist">
+      {(
+        [
+          ["dag", "Dag"],
+          ["maaned", "Måned"],
+          ["aar", "År"],
+          ["aarraekke", "Årrække"],
+        ] as [Range, string][]
+      ).map(([id, label]) => (
+        <button key={id} role="tab" aria-selected={range === id} onClick={() => setRange(id)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
+  // Mobil: samme lodrette graf for dag, måned, år og årrække; vælgeren under grafen.
+  if (mobile) {
+    const curDay = day ?? ov.meta.lastMeterDay ?? dayKeys[dayKeys.length - 1];
+    return (
+      <div className="st-stack">
+        {range === "dag" && <MobileDay ov={ov} day={curDay} setDay={setDay} first={dayKeys[0]} last={dayKeys[dayKeys.length - 1]} />}
+        {range === "maaned" && <MobileMonth ov={ov} byMonth={byMonth} onDay={openDay} />}
+        {range === "aar" && <MobileYear byMonth={byMonth} />}
+        {range === "aarraekke" && <MobileYears byMonth={byMonth} />}
+        {seg}
+      </div>
+    );
+  }
+
   return (
     <div className="st-stack">
-      <div className="st-seg" role="tablist">
-        {(
-          [
-            ["dag", "Dag"],
-            ["maaned", "Måned"],
-            ["aar", "År"],
-            ["aarraekke", "Årrække"],
-          ] as [Range, string][]
-        ).map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={range === id} onClick={() => setRange(id)}>
-            {label}
-          </button>
-        ))}
-      </div>
+      {seg}
 
       {range === "dag" && <DayView ov={ov} day={day ?? ov.meta.lastMeterDay ?? dayKeys[dayKeys.length - 1]} setDay={setDay} first={dayKeys[0]} last={dayKeys[dayKeys.length - 1]} />}
       {range === "maaned" && <MonthsView ov={ov} byMonth={byMonth} onDay={openDay} />}
@@ -866,3 +1291,4 @@ function FragmentKV({ k, v }: { k: string; v: string }) {
     </>
   );
 }
+
