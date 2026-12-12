@@ -257,6 +257,8 @@ function PricesTab({ prices }: { prices: PricesResp | null }) {
   const tomorrow = prices.days.find((d) => d.date === addDays(todayStr(), 1));
   const days = [today, tomorrow].filter(Boolean) as PricesResp["days"];
   const sel0 = days[Math.min(which, days.length - 1)];
+  // Morgendagens priser kommer ca. kl. 13; før da er der intet at vælge imellem.
+  const afterOne = Number(new Date(now).toLocaleString("en-GB", { timeZone: "Europe/Copenhagen", hour: "2-digit", hour12: false })) >= 13;
   const sel = sel0;
   const seg = (
     <div className="st-seg st-seg-sm" role="tablist">
@@ -265,8 +267,14 @@ function PricesTab({ prices }: { prices: PricesResp | null }) {
           {d === today ? "I dag" : "I morgen"}
         </button>
       ))}
+      {!tomorrow && afterOne && (
+        <button disabled title="Morgendagens priser er ikke offentliggjort endnu">
+          I morgen · henter …
+        </button>
+      )}
     </div>
   );
+  const showSeg = days.length > 1 || (!!today && afterOne);
   const nowSlot = today?.slots.find((s) => s.t <= now && now < s.t + 15 * 60_000);
 
   if (mobile && sel) {
@@ -295,7 +303,7 @@ function PricesTab({ prices }: { prices: PricesResp | null }) {
           canNext={sel0 === today && !!tomorrow}
           note="Køb: hele bjælken, inkl. alt · Salg: den mørke del, spot − tariffer for salg − gebyr, uden moms"
         />
-        {days.length > 1 && seg}
+        {showSeg && seg}
       </div>
     );
   }
@@ -307,7 +315,7 @@ function PricesTab({ prices }: { prices: PricesResp | null }) {
       )}
       {today && nowSlot && <NowCard slots={today.slots} cur={nowSlot} />}
 
-      {days.length > 1 && seg}
+      {showSeg && seg}
       {false && (
         <div className="st-seg st-seg-sm" role="tablist">
           {days.map((d, i) => (
